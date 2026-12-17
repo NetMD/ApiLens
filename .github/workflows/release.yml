@@ -79,6 +79,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # wrapper jar 가 Gradle 공식 배포본인지 ./gradlew 를 처음 부르기 전에 확인한다(ci.yml 은 setup-gradle 이 같은 검증을 한다).
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
       - name: Build jars
         run: ./gradlew clean build
 

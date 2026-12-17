@@ -138,6 +138,11 @@ jobs:
           fi
           AGENT_JAR=${AGENT_JARS[0]}
           jar tf "$AGENT_JAR" | tee /tmp/agent-jar-entries.txt > /dev/null
+          # 경로 이탈 엔트리(.. · 절대 경로 · 드라이브 · 역슬래시) 0 hit — shadow 8.x 는 GHSA-rr8v-fxxf-c986 범위 안이라 산출물로 확인한다.
+          if grep -nE '(^|/)\.\.(/|$)|^/|^[A-Za-z]:|\\' /tmp/agent-jar-entries.txt; then
+            echo "ERROR: path-escaping entry in agent jar"
+            exit 1
+          fi
           # raw 패키지 (relocate 안 된 클래스) 0 hit
           if grep -E '^net/bytebuddy/' /tmp/agent-jar-entries.txt; then
             echo "ERROR: raw net.bytebuddy.* classes leaked into shadow jar (D-01 violation)."
