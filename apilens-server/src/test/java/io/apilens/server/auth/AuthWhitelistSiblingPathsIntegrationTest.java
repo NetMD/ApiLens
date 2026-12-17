@@ -70,7 +70,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <b>같은 코드</b>로 컴파일된다(판에 묶인 시험 API 0 — 포트도 {@code local.server.port} 속성으로 받는다).
  *
  * <p>★<b>표로 남기는 것과 단언하는 것을 가른다</b>: 단언은 판이 바뀌어도 같아야 하는 불변만이다 — ① 보호 기준 행은 토큰 없이
- * 401 ② 면제 기준 행은 2xx ③ 보호 대상 × 갈래 행은 상태가 400 · 401 · 404 중 하나이고 본문에 데이터 키가 없다.
+ * 401 ② 면제 기준 행은 2xx ③ 보호 대상 × 갈래 행은 상태가 400 · 401 · 404 중 하나이고(면제 접두 뒤에 {@code %} 가 든
+ * 첫째 · 열째 갈래는 401 만) 본문에 데이터 키가 없다.
  * 상태 값 · 필터 도달 · 서버가 받은 원문 · 같음 여부는 {@code build/sibling-paths/tomcat-{판}.tsv} 로만 남기고 QA 가 세 판
  * 표를 행 단위로 맞춘다. 보호 행이 2xx 면 ③ 이 먼저 빨개진다(출고 차단 갈래 AC-R30-37). 그 밖의 다름은 보안 판정으로 넘긴다.
  *
@@ -268,13 +269,24 @@ class AuthWhitelistSiblingPathsIntegrationTest {
             case EXEMPT_BASE -> assertTrue(res.status() >= 200 && res.status() < 300,
                     "면제 기준 행은 토큰 없이 2xx — " + row + " 실제 " + res.status() + " " + res.body());
             case SIBLING -> {
-                assertTrue(res.status() == 400 || res.status() == 401 || res.status() == 404,
-                        "보호 대상 × 갈래 행은 400 · 401 · 404 중 하나 — " + row + " 실제 " + res.status() + " " + res.body());
+                if (isEncodedUnderExemptPrefix(row.raw())) {
+                    // 면제 접두 + % 꼴은 AuthWhitelist 의 % 가드만이 막는다 — 404 를 받아 주면 가드를 꺼도 초록이다(QR-R32-02).
+                    assertEquals(401, res.status(),
+                            "면제 접두 뒤 % 갈래 행은 필터가 401 로 끊는다 — " + row + " 실제 " + res.status() + " " + res.body());
+                } else {
+                    assertTrue(res.status() == 400 || res.status() == 401 || res.status() == 404,
+                            "보호 대상 × 갈래 행은 400 · 401 · 404 중 하나 — " + row + " 실제 " + res.status() + " " + res.body());
+                }
                 Set<String> leaked = new LinkedHashSet<>(dataKeys.get(row.target()));
                 leaked.retainAll(bodyKeys(res.body(), dataKeys.get(row.target())));
                 assertTrue(leaked.isEmpty(), "본문에 보호 대상의 데이터 키가 없어야 한다 — " + row + " 새어 나온 키 " + leaked);
             }
         }
+    }
+
+    /** 첫째({@code %2e%2e}) · 열째({@code %252e%252e}) 갈래 — 면제 접두로 시작하고 {@code %} 가 든 원문. */
+    private static boolean isEncodedUnderExemptPrefix(String raw) {
+        return raw.indexOf('%') >= 0 && (raw.startsWith("/v1/setup/") || raw.startsWith("/actuator/health/"));
     }
 
     /** 표를 한 번 쓴다 — 판정과 무관하게(빨강이어도) 남긴다. QA 가 판마다 작업 자리로 옮긴다. */
