@@ -287,6 +287,21 @@ describe('SelectedSpanCard — 3칸 패널 [R34]', () => {
     expect(within(header).getByText(/1 child error/)).toBeDefined();
   });
 
+  // [R34 · 재작업 1 · K-1(CX-3)] 실제로 났던 버그 — 1280×720 에서 이름 1,625자 이상이면 세 칸 높이가 0 이 됐다.
+  //   jsdom 은 높이를 못 재므로 상한 · 굴림 클래스와 키보드 닿음만 단언한다(높이 > 0 은 실브라우저 몫).
+  it('capsTheLongHeaderNameAndScrollsItInPlace — 2,073자 이름도 전체 · title 원문 그대로 · xl 상한 안에서 굴림 (AC-R34-04-15)', () => {
+    const longOp = `com.example.${'a'.repeat(2073 - 'com.example.'.length)}`;
+    expect(longOp).toHaveLength(2073);
+    renderCard({ ...makeSpan({}), operationName: longOp });
+    const name = screen.getByLabelText('Selected span details').querySelector('header > div')!;
+    expect(name.textContent).toBe(shortenOperation(longOp));
+    expect(name.getAttribute('title')).toBe(longOp);
+    expect(name.classList.contains('break-all')).toBe(true);
+    expect(name.classList.contains('xl:max-h-[4.5rem]')).toBe(true);
+    expect(name.classList.contains('xl:overflow-y-auto')).toBe(true);
+    expect(name.getAttribute('tabindex')).toBe('0');
+  });
+
   it('showsPayloadFailureInsideEachPayloadColumnOnly — 실패 글은 IN · OUT 칸 안 · 속성 칸은 그대로 (AC-R34-04-16)', async () => {
     fetchSpy.mockImplementation(() => payloadResponse({ error: 'x' }, 500));
     renderCard(makeSpan({ 'http.method': 'POST' }));

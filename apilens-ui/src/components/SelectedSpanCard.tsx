@@ -150,9 +150,15 @@ export function SelectedSpanCard({
     <section className={`${FRAME} ${className}`.trim()} aria-label="Selected span details">
       <header className={`shrink-0 border-b border-stone-200 px-4 py-3 ${isError ? 'bg-status-error-tint' : ''}`.trim()}>
         {/* [Phase AB / R31] AC-R31-34/35/36 · DD-R31-23 — 보이는 글자 = shortenOperation 결과 전체(줄이지 않고 break-all 줄바꿈 그대로) ·
-            마우스 올림 글 = operation 이름 원문. [R34] 글자 크기 text-sm → text-base · 앞에 종류 점(빈 span · 글자 0). */}
+            마우스 올림 글 = operation 이름 원문. [R34] 글자 크기 text-sm → text-base · 앞에 종류 점(빈 span · 글자 0).
+            [R34 · 재작업 1 · K-1(CX-3) · AC-R34-04-15 「역 하나 · 둘짜리 trace 에서 범례 · 역 · 3칸 패널이 겹치거나 잘리지 않는다」]
+            xl 에서는 패널 틀이 굴림을 막고 머리가 shrink-0 이라, 길이가 안 묶인 이름(1,625자 이상 · 1280×720)이
+            세 칸 격자의 높이를 다 먹었다 → 이름 줄에만 높이 상한(3줄 = 4.5rem)을 두고 그 안에서 세로로 굴린다.
+            이름은 줄이지 않는다(DD-R31-23 그대로) · title 원문 그대로 · 빈 갈래(같은 패널 틀) 꼴은 안 바뀐다.
+            tabIndex 0 = 굴림 자리를 키보드로도 닿게(머리 이름 → 속성 칸 → IN → OUT 차례). xl 밑에서는 상한이 없어 패널 전체가 굴린다. */}
         <div
-          className="font-mono text-base font-medium text-stone-900 break-all"
+          tabIndex={0}
+          className={`font-mono text-base font-medium text-stone-900 break-all xl:max-h-[4.5rem] xl:overflow-y-auto ${FOCUS_RING}`}
           title={span.operationName}
         >
           <span
