@@ -19,12 +19,12 @@
 // ★코드 변경 0 — 이 라운드는 SelectedSpanCard.tsx 를 한 글자도 안 고쳤다. 지금 동작을
 //   그대로 고정하는 시험만 더한다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { SelectedSpanCard } from '../components/SelectedSpanCard';
 import { shortenOperation } from '../lib/format';
-import type { SpanDetail } from '../types/api';
+import type { Payload, SpanDetail } from '../types/api';
 
 function makeSpan(attributes: Record<string, unknown>): SpanDetail {
   return {
@@ -39,6 +39,21 @@ function makeSpan(attributes: Record<string, unknown>): SpanDetail {
     attributes,
   };
 }
+
+// [R34 · AC-R34-04-23 · 부록 B 시험 표 끝] 패널이 IN · OUT 두 칸에서 payload 를 부르므로 가로채기를 파일 머리로 올렸다
+//   — 이 파일의 어떤 시험도 실제 망에 요청을 안 보낸다(기본 = 빈 payload 응답 · 시험마다 덮어쓸 수 있음).
+let fetchSpy: ReturnType<typeof vi.spyOn>;
+function payloadResponse(body: unknown, status = 200): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+  );
+}
+beforeEach(() => {
+  fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => payloadResponse({ payloads: [] }));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function renderCard(span: SpanDetail): void {
   // PayloadView 가 useQuery 를 쓰므로 Provider 가 필요하다. 이 시험은 payload 를 안 보므로
@@ -149,22 +164,6 @@ function keysByGroup(card: HTMLElement): Record<string, string[]> {
 }
 
 describe('SelectedSpanCard — 외부 호출(CLIENT) 카드 [R31]', () => {
-  // 카드 안 PayloadView 가 payload 를 조회한다 — 이 묶음은 망에 안 나가도록 빈 응답으로 막는다
-  //   (happy-dom 기본 주소 localhost:3000 으로 실제 요청이 나가는 것을 막음 · 위 R26 시험은 손대지 않는다).
-  beforeEach(() => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(
-        new Response(JSON.stringify({ payloads: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      ),
-    );
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it('TC-R31-85 CLIENT 카드 HTTP 묶음 키 차례 6 · 「Other」 에 상대 주소 · 포트 키 0 (AC-R31-32)', () => {
     renderCard(
       makeClientSpan({
@@ -219,7 +218,7 @@ describe('SelectedSpanCard — 외부 호출(CLIENT) 카드 [R31]', () => {
         'ERROR',
       ),
     );
-    const box = first.container.querySelector('.border-l-4');
+    const box = first.getByText('Read timed out').parentElement;
     expect(box).not.toBeNull();
     expect(box!.children).toHaveLength(3);
     expect(box!.children[0]!.textContent).toBe('SocketTimeoutException');
@@ -230,7 +229,7 @@ describe('SelectedSpanCard — 외부 호출(CLIENT) 카드 [R31]', () => {
     const second = renderCardReturning(
       makeClientSpan({ 'http.method': 'GET', 'http.status_code': 404 }, 'ERROR'),
     );
-    const plainBox = second.container.querySelector('.border-l-4');
+    const plainBox = second.getByText('(no message)').parentElement;
     expect(plainBox).not.toBeNull();
     expect(plainBox!.children).toHaveLength(2);
     expect(plainBox!.children[0]!.textContent).toBe('(no message)');
@@ -249,3 +248,52 @@ function renderCardReturning(span: SpanDetail): ReturnType<typeof render> {
     </QueryClientProvider>,
   );
 }
+
+// ── [R34 · DT-R34-9] 3칸 패널 — 「더 보기」 두 갈래 · 자식 요약 남음 · payload 실패는 그 칸만 ─────────────
+describe('SelectedSpanCard — 3칸 패널 [R34]', () => {
+  const longBody = 'x'.repeat(6000); // truncateBody 문턱(5120) 넘김
+  const payload = (direction: 'in' | 'out', body: string): Payload => ({
+    direction,
+    contentType: 'text/plain',
+    body,
+    sizeBytes: body.length,
+    truncated: false,
+  });
+
+  it('showsMoreOnlyForLongBodiesAndExpandsInPlace — 긴 IN 에만 「더 보기」 · 누르면 전체 (AC-R34-04-25)', async () => {
+    fetchSpy.mockImplementation(() =>
+      payloadResponse({ payloads: [payload('in', longBody), payload('out', 'short')] }),
+    );
+    renderCard(makeSpan({ 'http.method': 'POST' }));
+    const more = await screen.findByRole('button', { name: '더 보기' });
+    // 짧은 OUT 칸에는 단추가 없다 — 단추는 하나뿐.
+    expect(screen.getAllByRole('button', { name: '더 보기' })).toHaveLength(1);
+    expect(screen.getByText('short')).toBeDefined();
+    fireEvent.click(more);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull());
+    expect(screen.getByText(longBody)).toBeDefined();
+    // 두 칸이 같은 열쇠로 불러 요청은 한 번이다.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('keepsTheChildSummaryInTheHeader — 머리 둘째 줄에 자식 요약 (AC-R34-04-26)', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SelectedSpanCard traceId="t" span={makeSpan({})} childSummary="1 child error" />
+      </QueryClientProvider>,
+    );
+    const header = screen.getByLabelText('Selected span details').querySelector('header')!;
+    expect(within(header).getByText(/1 child error/)).toBeDefined();
+  });
+
+  it('showsPayloadFailureInsideEachPayloadColumnOnly — 실패 글은 IN · OUT 칸 안 · 속성 칸은 그대로 (AC-R34-04-16)', async () => {
+    fetchSpy.mockImplementation(() => payloadResponse({ error: 'x' }, 500));
+    renderCard(makeSpan({ 'http.method': 'POST' }));
+    const failures = await screen.findAllByText('payload를 불러올 수 없습니다.');
+    expect(failures).toHaveLength(2);
+    const attrs = screen.getByRole('region', { name: '속성' });
+    expect(within(attrs).queryByText('payload를 불러올 수 없습니다.')).toBeNull();
+    expect(within(attrs).getByText('http.method')).toBeDefined();
+  });
+});

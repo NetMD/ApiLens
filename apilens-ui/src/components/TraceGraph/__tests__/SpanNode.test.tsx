@@ -6,7 +6,9 @@
 // R-1 inline 대체(PM 호출 계약 10 · 비협상 GA-R31-12 · 출처 UD-R31-6) lock-in:
 //   TC-R31-73 · 75 · 76 = 기획 [보충] AC-R31-25 · AC-R31-27 · [보충] AC-R31-28 의 글자 쪽.
 //   원문 인용 = SpanNode.tsx secondaryLabel 의 CLIENT 갈래 주석.
-// ★이 파일은 폭(px)을 재지 않는다 — happy-dom 은 글자 폭을 계산하지 않는다. 폭 · 겹침은 실브라우저 스모크(VC-R31-6 · AC-R31-28~31) 몫.
+// ★이 파일은 글자 폭(px)을 재지 않는다 — happy-dom 은 글자 폭을 계산하지 않는다. 글자 넘침 · 겹침은 실브라우저 스모크 몫.
+// [R34 · DT-R34-7 · 부록 B 시험 표 ①] 역이 SVG 원에서 HTML 알약 단추로 바뀌어 찾는 식만 바꿨다 — 위 줄 = `button span.block` ·
+//   아래 줄 = `p` · 색 = 단추 토큰 클래스. 역 폭은 글자 칸 수 식(nodeBox.ts)이라 그 식의 경계를 이 파일 끝에서 잰다.
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 import { ReactFlowProvider } from '@xyflow/react';
@@ -14,6 +16,7 @@ import type { NodeProps } from '@xyflow/react';
 import type { SpanDetail, TraceStatus } from '../../../types/api';
 import { SERVER_ADDRESS_KEY, SERVER_PORT_KEY } from '../../../lib/spanLabels';
 import { SpanNode } from '../SpanNode';
+import { NODE_MAX_W, NODE_MIN_W, cellCount, nodeBox, pillWidth } from '../nodeBox';
 import type { SpanFlowNode } from '../types';
 
 const CLIENT_NAME = 'HTTP POST 192.0.2.39:1234/v1/chat/completions';
@@ -58,13 +61,13 @@ function plainSpan(
   };
 }
 
-function renderNode(span: SpanDetail): HTMLElement {
+function renderNode(span: SpanDetail, broken = false, selected = false): HTMLElement {
   // 시험은 tsc 대상 밖이지만 NodeProps 꼴을 맞춰 둔다 — SpanNode 가 읽는 것은 data · selected 뿐.
   const props = {
     id: span.spanId,
     type: 'span',
-    data: { span },
-    selected: false,
+    data: { span, broken },
+    selected,
     dragging: false,
     zIndex: 0,
     isConnectable: false,
@@ -82,23 +85,21 @@ function renderNode(span: SpanDetail): HTMLElement {
   return container;
 }
 
-/** 노드 위 라벨(글자 크기 10) 줄 글자 — 선택 알약은 selected=false 라 없다. */
+/** 역 이름 줄(알약 단추 안 두 줄) 글자. */
 function upperLines(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll('text[font-size="10"]')).map((t) => t.textContent ?? '');
+  return Array.from(container.querySelectorAll('button span.block')).map((t) => t.textContent ?? '');
 }
 
-/** 노드 아래 줄(글자 크기 9) 요소들. */
+/** 역 아래 줄 요소들. */
 function lowerTexts(container: HTMLElement): Element[] {
-  return Array.from(container.querySelectorAll('text[font-size="9"]'));
+  return Array.from(container.querySelectorAll('p'));
 }
 
-/** 본체 원(fill 이 있는 원). */
-function bodyCircle(container: HTMLElement): Element {
-  const circles = Array.from(container.querySelectorAll('circle')).filter(
-    (c) => c.getAttribute('fill') !== 'none',
-  );
-  expect(circles).toHaveLength(1);
-  return circles[0]!;
+/** 알약 단추(역 하나에 하나). */
+function pill(container: HTMLElement): HTMLButtonElement {
+  const buttons = container.querySelectorAll('button');
+  expect(buttons).toHaveLength(1);
+  return buttons[0]!;
 }
 
 describe('SpanNode — 외부 호출(CLIENT) 노드 [R31]', () => {
@@ -156,25 +157,22 @@ describe('SpanNode — 외부 호출(CLIENT) 노드 [R31]', () => {
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(28);
   });
 
-  it('TC-R31-77 CLIENT 원 채움 = 주황 #EF9F27 (AC-R31-42)', () => {
-    expect(bodyCircle(renderNode(clientSpan())).getAttribute('fill')).toBe('#EF9F27');
+  it('TC-R31-77 CLIENT 역 테두리 = 외부 호출 색 (AC-R31-42)', () => {
+    expect(pill(renderNode(clientSpan())).classList.contains('border-span-external')).toBe(true);
   });
 
-  it('TC-R31-78 같은 길이 · 같은 상태의 CLIENT · INTERNAL 원 반지름이 같다 (길이 강조 0 · AC-R31-61)', () => {
-    const clientR = bodyCircle(renderNode(clientSpan())).getAttribute('r');
-    const internalR = bodyCircle(
-      renderNode(plainSpan('INTERNAL', 'com.example.OrderService#place', {})),
-    ).getAttribute('r');
-    expect(clientR).not.toBeNull();
-    expect(clientR).toBe(internalR);
+  it('TC-R31-78 걸린 시간만 다른 역(1ms · 60,000ms)의 단추 폭이 같다 (길이 강조 0 · AC-R31-61 · AC-R34-04-2)', () => {
+    // CLAUDE.md 「UI 디자인 철학」 인용: 「node duration은 시각적으로 강조 안 함」.
+    const short = pill(renderNode(clientSpan({ endTime: 1 }))).style.width;
+    const long = pill(renderNode(clientSpan({ endTime: 60_000 }))).style.width;
+    expect(short).not.toBe('');
+    expect(short).toBe(long);
   });
 
-  it('TC-R31-79 ERROR CLIENT 에 빨간 테 #E24B4A (AC-R31-62 노드)', () => {
-    const container = renderNode(clientSpan({ status: 'ERROR' }));
-    const ring = Array.from(container.querySelectorAll('circle')).find(
-      (c) => c.getAttribute('stroke') === '#E24B4A',
-    );
-    expect(ring).toBeDefined();
+  it('TC-R31-79 끊긴 ERROR CLIENT 역에 오류 테 · 오류 상자 (AC-R31-62 노드 · AC-R34-04-9)', () => {
+    const container = renderNode(clientSpan({ status: 'ERROR' }), true);
+    expect(pill(container).classList.contains('border-status-error')).toBe(true);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('TC-R31-80 SERVER · INTERNAL · DB 노드의 위 라벨 · 아래 줄 · title 글자는 고친 전 출력 그대로 (AC-R31-68)', () => {
@@ -210,5 +208,80 @@ describe('SpanNode — 외부 호출(CLIENT) 노드 [R31]', () => {
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.length).toBeLessThanOrEqual(2);
     expect(container.textContent ?? '').not.toContain('undefined');
+  });
+});
+
+// ── [R34 · DT-R34-7] 역 폭 식 · 알약 단추 · 끊긴 역 상자 ─────────────────────────────────────────────
+// 폭 = clamp(160, ceil(가장 긴 줄의 칸 수 × 7.5) + 48, 264) · 칸 수 = ASCII 1 · 그 밖 2(DD-R34-21 · 부록 B 경계 입력 표).
+describe('SpanNode — 알약 단추 · 폭 식 [R34]', () => {
+  const named = (operationName: string, spanKind: SpanDetail['spanKind'] = 'INTERNAL'): SpanDetail =>
+    plainSpan(spanKind, operationName, {});
+
+  it.each([
+    ['jdbc.execute (12칸 → 하한)', named('jdbc.execute', 'DB'), 160],
+    ['14칸', named('a'.repeat(14)), 160],
+    ['15칸', named('a'.repeat(15)), 161],
+    ['28칸', named('a'.repeat(28)), 258],
+    ['29칸 (→ 상한)', named('a'.repeat(29)), 264],
+    ['76자 FQCN', named('com.example.' + 'a'.repeat(64)), 264],
+    ['한글 8자 (16칸)', named('주문을처리합니다'), 168],
+    ['CLIENT 둘째 줄 27 + 「…」 2', clientSpan(), 264],
+  ] as const)('pillWidth — %s', (_name, span, expected) => {
+    expect(pillWidth(span)).toBe(expected);
+  });
+
+  it('cellCount — ASCII 1 · 한글 · 줄임표 2', () => {
+    expect(cellCount('ab')).toBe(2);
+    expect(cellCount('가나')).toBe(4);
+    expect(cellCount('…')).toBe(2);
+  });
+
+  it('nodeBox — 끊긴 역 덩이 = max(역 폭, 320) × 254 (160 · 264 폭 이름 모두)', () => {
+    for (const s of [named('jdbc.execute', 'DB'), named('a'.repeat(40))]) {
+      expect(nodeBox(s, true)).toMatchObject({ width: 320, height: 254 });
+      expect(nodeBox(s, false).height).toBe(60);
+    }
+    expect(NODE_MIN_W).toBe(160);
+    expect(NODE_MAX_W).toBe(264);
+  });
+
+  it('labelsThePillButtonWithTheFullNameAndReportsSelection — aria-label 원문 · aria-pressed · 누름 처리기 0 (AC-R34-04-1 · 4)', () => {
+    const unselected = pill(renderNode(clientSpan()));
+    expect(unselected.getAttribute('aria-label')).toBe(CLIENT_NAME);
+    expect(unselected.getAttribute('aria-pressed')).toBe('false');
+    expect(unselected.getAttribute('type')).toBe('button');
+    expect(pill(renderNode(clientSpan(), false, true)).getAttribute('aria-pressed')).toBe('true');
+    // 긴 이름 줄은 CSS 한 줄 줄임(글자 반쪽 0 · AC-R34-04-21).
+    for (const line of renderNode(named('x'.repeat(80))).querySelectorAll('button span.block')) {
+      expect(line.classList.contains('truncate')).toBe(true);
+    }
+  });
+
+  it('showsTheStackTraceImmediatelyInTheBrokenBox — 꼬리말 · 메시지 · stack 이 누르지 않아도 보임 · 상자는 이름 붙은 region (AC-R34-04-9 · 11 · 12)', () => {
+    const stack = 'java.sql.SQLException: boom\n\tat com.example.OrderMapper.insert(OrderMapper.java:12)';
+    const container = renderNode(
+      plainSpan('DB', 'jdbc.execute', { 'exception.message': 'boom', 'exception.stacktrace': stack }, 'ERROR'),
+      true,
+    );
+    const alert = container.querySelector('[role="alert"]')!;
+    expect(alert).not.toBeNull();
+    expect(alert.classList.contains('nowheel')).toBe(true);
+    expect(alert.classList.contains('nopan')).toBe(true);
+    const region = alert.querySelector('[role="region"]')!;
+    const labelId = region.getAttribute('aria-labelledby')!;
+    expect(container.querySelector(`[id="${labelId}"]`)!.textContent).toBe('ERROR — DB 에서 끊김');
+    expect(region.querySelector('pre')!.textContent).toBe(stack);
+    // 끊기지 않은 역에는 상자가 없다.
+    expect(renderNode(plainSpan('DB', 'jdbc.execute', {}, 'ERROR')).querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each([
+    ['CLIENT', 'ERROR — 외부 호출에서 끊김'],
+    ['UI_EVENT', 'ERROR — 브라우저에서 끊김'],
+    ['SERVER', 'ERROR — 서비스 안에서 끊김'],
+    ['INTERNAL', 'ERROR — 서비스 안에서 끊김'],
+  ] as const)('brokenTail — %s → %s (UC-R34-18~21)', (kind, tail) => {
+    const container = renderNode(plainSpan(kind, 'x', {}, 'ERROR'), true);
+    expect(container.querySelector('[role="region"]')!.textContent).toContain(tail);
   });
 });

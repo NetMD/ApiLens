@@ -11,6 +11,11 @@ import type { SpanDetail } from '../../types/api';
  */
 export interface SpanNodeData extends Record<string, unknown> {
   span: SpanDetail;
+  /**
+   * [R34 · 부록 B2.1] 끊긴 역 = 상태가 ERROR 이고 ERROR 인 **직접 자식**이 없는 역(layout.ts 가 판정).
+   *   참이면 알약 아래 오류 상자를 펼치고 배치 덩이가 커진다(nodeBox.ts).
+   */
+  broken: boolean;
 }
 
 export type SpanFlowNode = Node<SpanNodeData, 'span'>;

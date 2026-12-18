@@ -23,9 +23,7 @@ import type { SpanDetail } from '../../types/api';
 import { SpanNode } from './SpanNode';
 import { SpanEdge } from './SpanEdge';
 import { computeLayout } from './layout';
-// Phase F2 fix² (US-01, AC-01-1/2/3): Legend 는 TraceGraph 외부로 끌어올려
-// TraceDetail 좌측 section 에서 그래프(상)+범례(하) 2-row 합성. 본 컴포넌트는
-// 그래프 렌더링만 담당하고 Legend 마운트는 TraceDetail 책임.
+// Legend 마운트는 TraceDetail 책임 — [R34 · UXD-R34-13] 옛 결정 「그래프 아래 범례 줄」(F2 fix²) → R34 노선도에서 그래프 카드 머리.
 
 interface Props {
   spans: ReadonlyArray<SpanDetail>;
@@ -36,6 +34,8 @@ interface Props {
 }
 
 const NODE_TYPES = { span: SpanNode } as const;
+// [R34 · DD-R34-23 · 본편 §6.2] 처음 맞춤의 확대 상한 1배 — 역이 적은 trace 가 크게 부풀지 않게(두 자리 같은 값).
+const FIT_VIEW_OPTIONS = { padding: 0.2, duration: 0, maxZoom: 1 } as const;
 const EDGE_TYPES = { 'span-edge': SpanEdge } as const;
 
 function TraceGraphInner({ spans, selectedSpanId, onSelectSpan, traceId }: Props): ReactNode {
@@ -45,16 +45,11 @@ function TraceGraphInner({ spans, selectedSpanId, onSelectSpan, traceId }: Props
   );
 
   // selected 표시는 React Flow node.selected boolean prop으로 주입.
-  // [Phase AB / R31] DV-U-R31-5 · AC-R31-27 곁 — 노드 겉 틀(Tab 초점 자리)의 접근 이름 = operation 이름 원문.
-  //   노드 안 글자는 31 · 28 글자로 줄어드므로 화면 읽기 프로그램에는 줄이지 않은 이름을 준다(layout.ts 무접촉 — 여기서 덧붙임).
-  //   확인 = 실브라우저 스모크(Chrome 접근성 패널) — happy-dom 에서 React Flow 노드 겉 틀이 그려지는지 미확인이라 단위 시험 없음.
+  // [R34 · DD-R34-20 · 부록 B1.4] 옛 결정 「노드 겉 틀이 Tab 초점 자리 · 겉 틀 aria-label = operation 원문」(R31 · DV-U-R31-5) →
+  //   R34 노선도에서 「겉 틀 초점 끔(nodesFocusable={false}) · 초점 자리는 역 안 단추 하나 · 원문 이름은 단추의 aria-label」로 바뀜.
+  //   겉 틀에 이름만 남으면 역할 없는 요소에 이름이 붙는다 — 그래서 ariaLabel 을 뺐다.
   const nodes = useMemo(
-    () =>
-      rawNodes.map((n) => ({
-        ...n,
-        selected: n.id === selectedSpanId,
-        ariaLabel: n.data.span.operationName,
-      })),
+    () => rawNodes.map((n) => ({ ...n, selected: n.id === selectedSpanId })),
     [rawNodes, selectedSpanId],
   );
 
@@ -71,7 +66,7 @@ function TraceGraphInner({ spans, selectedSpanId, onSelectSpan, traceId }: Props
   const rf = useReactFlow();
   useEffect(() => {
     if (rawNodes.length > 0) {
-      rf.fitView({ padding: 0.2, duration: 0 });
+      rf.fitView(FIT_VIEW_OPTIONS);
     }
     // selectedSpanId 변할 때 viewport 흔들지 않게 rawNodes만 dep.
   }, [rawNodes, rf]);
@@ -84,10 +79,8 @@ function TraceGraphInner({ spans, selectedSpanId, onSelectSpan, traceId }: Props
     );
   }
 
-  // Phase F2 fix² (US-01, AC-01-1/2/3): Legend 외부 마운트로 분리.
-  // TraceGraph 는 ReactFlow 만 풀-블리드 렌더 (h-full). Legend 는 부모 컨테이너
-  // (TraceDetail 좌측 section) 의 flex-col 안에서 그래프 아래에 별도 mount.
-  // ReactFlow Background/Controls 와 Legend 가 z-index 경합하지 않도록 형제 분리 보존.
+  // TraceGraph 는 ReactFlow 만 풀-블리드 렌더 (h-full). Legend 는 부모(그래프 카드 머리)가 따로 그린다
+  // — ReactFlow Background/Controls 와 Legend 가 z-index 경합하지 않도록 형제 분리 보존.
   return (
     <ReactFlow
       nodes={nodes}
@@ -98,10 +91,15 @@ function TraceGraphInner({ spans, selectedSpanId, onSelectSpan, traceId }: Props
       onPaneClick={onPaneClick}
       nodesDraggable={false}
       nodesConnectable={false}
+      // [R34 · 본편 §6.2 · screen:DVS-R34-13] 겉 틀 초점 끔 · 오류 상자 안 굴림 · 끌기 · 두 번 누름을 그래프와 뗀다(상자에 같은 클래스).
+      nodesFocusable={false}
+      noWheelClassName="nowheel"
+      noPanClassName="nopan"
       panOnDrag
       zoomOnScroll
       proOptions={{ hideAttribution: true }}
       fitView
+      fitViewOptions={FIT_VIEW_OPTIONS}
     >
       <Background gap={16} />
       <Controls showInteractive={false} />

@@ -1,42 +1,43 @@
 // 커스텀 SpanNode — React Flow에서 type='span'으로 등록.
 //
-// 본 phase (F2 fix) 의 핵심 변경 (mockup 박제):
-//   - 형태: rounded-lg 박스 → SVG <circle> 원형 (FR-01, A-05 번복)
-//   - 라벨: 노드 안 → 노드 위쪽 가로 중앙 (FR-08, AC-02-3, AC-02-4)
-//   - selected: Tailwind ring → SVG <circle> 외곽 ring + 아래 알약 (CL-06, A-04 번복)
-//   - error: Tailwind border → SVG <circle stroke> ring + radius +2 (FR-09, A-06 번복)
-//
-// 색상은 SVG attribute 영역의 raw hex 사용 (CL-05 박제):
-//   F2 layout.ts edge stroke 패턴과 일관 + happy-dom 환경 직렬화 안전.
-//   src/index.css @theme 토큰의 hex와 정확 일치 (NFR-05 미러).
-//
-// SVG <svg style={{ overflow: 'visible' }}>: 알약(노드 아래 12px gap + 20h)이 hitbox 60 밖
-//   으로 튀어나가야 하므로 overflow 명시 (SVG default 는 hidden).
-import type { ReactNode } from 'react';
+// [R34 · DD-R34-20 · 부록 B1.2] 옛 결정 「SVG 원형 + 라벨 위 + 선택 알약 아래 + 원 크기 = 걸린 시간」(F2 · F2 fix) →
+//   R34 노선도에서 「HTML 알약 단추 하나(종류 점 + 이름 두 줄) · 폭 = 글자 칸 수(nodeBox.ts)」로 바뀜.
+//   고름 표시 = 겹 고리(흰 틈 4px + 잉크색 3px) + aria-pressed(옛 결정 「파란 외곽 원 + 아래 알약」 → UXD-R34-15).
+//   색은 토큰 클래스(border-span-* · bg-span-* · border-status-error)만 — 날 hex 0(DD-R34-17).
+// 선택의 길은 하나다(DG-R34-5): 단추에는 누름 처리기를 달지 않는다 — 단추의 누름 사건(마우스 · Enter · Space)이
+//   React Flow 겉 틀로 올라가 onNodeClick 토글을 탄다(TraceGraph/index.tsx · 겉 틀 초점은 nodesFocusable={false}).
+// CLAUDE.md 「UI 디자인 철학」 인용: 「에러 시 stack trace 즉시 표시 — 노드가 빨갛게 멈추고 옆에 에러 박스」.
+//   끊긴 역 = 테두리 3px 오류 색 + 옅은 오류 바탕 + 속 빈 고리 점 + 붙은 아래 오류 상자(「옆」 → 「붙은 아래」 읽기 · DJ-R34-3).
+import type { MouseEvent, ReactNode } from 'react';
 import type { NodeProps } from '@xyflow/react';
 import { Handle, Position } from '@xyflow/react';
-import type { SpanDetail, SpanKind } from '../../types/api';
-import { shortenOperation } from '../../lib/format';
+import type { SpanDetail } from '../../types/api';
+import { CLIENT_SECONDARY_MAX_CHARS, clientCallText, truncateEnd } from '../../lib/spanLabels';
+import { ExceptionBox } from '../ExceptionBox';
 import {
-  CLIENT_LABEL_LINE_MAX_CHARS,
-  CLIENT_SECONDARY_MAX_CHARS,
-  clientCallText,
-  fitTwoLines,
-  truncateEnd,
-} from '../../lib/spanLabels';
-import { radius as computeRadius } from './nodeSizing';
+  BROKEN_BOX_MAX_H,
+  BROKEN_BOX_W,
+  BROKEN_GAP,
+  LOWER_LINE_H,
+  NODE_H,
+  brokenTail,
+  labelLines,
+  nodeBox,
+  spanKindBorderClass,
+  spanKindDotClass,
+} from './nodeBox';
 import type { SpanFlowNode } from './types';
 
 /**
- * Mockup 박제 (docs/mockups/apilens_trace_detail_node_graph.html line 39-42, 65-67):
- *   노드 라벨 아래에 spanKind 별 부가 정보 한 줄 — "POST /api/orders", "SQL INSERT".
+ * 역 아래 줄 — spanKind 별 부가 정보 한 줄("POST /api/orders", "SQL INSERT").
+ * 옛 시안(docs/mockups/apilens_trace_detail_node_graph.html line 39-42, 65-67)에서 온 규칙 · R34 노선도에서도 그대로.
  *
  *   - SERVER : http.method + path
  *   - DB     : "SQL <KIND>" (SELECT/INSERT/UPDATE/DELETE) — mybatis 주석 prefix 제거
  *   - CLIENT : 메서드 + 호스트:포트 + 경로를 31 글자로 끝 자름 (R31 · 아래 CLIENT 갈래 주석) · 속성이 없으면 undefined
- *   - 그 외(INTERNAL · UI_EVENT) : undefined (secondary 미표시, layout 그대로)
+ *   - 그 외(INTERNAL · UI_EVENT) : undefined (아래 줄 없음)
  *
- * duration / status 같은 메트릭은 SelectedSpanCard 헤더에 별도 표시되므로 secondary에 중복 X.
+ * duration / status 같은 메트릭은 패널 머리에 따로 보이므로 아래 줄에 겹쳐 싣지 않는다.
  */
 function secondaryLabel(span: SpanDetail): string | undefined {
   // [Phase AB / R31] AC-R31-25/AC-R31-27/AC-R31-28 — 외부 호출(CLIENT) 노드 아래 줄. 사용자 명시 비협상 결정(UD-R31-6).
@@ -81,217 +82,106 @@ function secondaryLabel(span: SpanDetail): string | undefined {
   return undefined;
 }
 
-const NODE_W = 180;
-const NODE_H = 60;
-const CIRCLE_CY = 38; // hitbox 중앙(30) + 8px (라벨 위 공간 확보)
-const LABEL_GAP = 6; // 노드 위 6px gap
-const PILL_GAP = 12; // 노드 아래 12px gap (알약)
-const PILL_W = 70;
-const PILL_H = 20;
-const PILL_RX = 10;
-
-// raw hex lookup (설계서 §3.4 박제 — index.css @theme 토큰의 hex 미러).
-// 새 spanKind 추가 시 index.css @theme 토큰과 동시 갱신 필수 (NFR-05).
-// [Phase AB / R31] AC-R31-42 · DD-R31-24 — 서버가 보내지 않는 종류 행(옛 외부 종류 이름) 뺌. 화면 종류 = 서버 enum 다섯.
-//   CLIENT(외부 호출) = 주황 그대로(범례 「external」 점과 같은 색) · UI_EVENT = 보라(범례 「browser」 점).
-const SPAN_KIND_FILL_HEX: Record<string, string> = {
-  SERVER: '#1D9E75',
-  INTERNAL: '#1D9E75',
-  DB: '#378ADD',
-  CLIENT: '#EF9F27',
-  UI_EVENT: '#7F77DD',
-};
-const FALLBACK_FILL_HEX = '#1D9E75'; // span-server fallback (BL-03 / BL-05 안전망)
-const ERROR_RING_HEX = '#E24B4A'; // --color-status-error 미러
-const SELECTED_RING_HEX = '#185FA5'; // mockup 박제 (CL-06)
-const SELECTED_PILL_BG = '#DBEAFE'; // Tailwind blue-100 (CL-06)
-const SELECTED_PILL_FG = '#1E40AF'; // Tailwind blue-800 (CL-06)
-const LABEL_FG = '#292524'; // Tailwind stone-800
-
-function spanKindHex(kind: SpanKind | string): string {
-  return SPAN_KIND_FILL_HEX[kind] ?? FALLBACK_FILL_HEX;
+/** [R34 · 부록 B2.3] 그래프 안 오류 상자 자리 — 알약 아래 틈 8px · 폭 320 · 높이 상한 168(안에서 세로 굴림). */
+function BrokenBox({ span, top }: { span: SpanDetail; top: number }): ReactNode {
+  // 상자 안 누름은 역 고름으로 올리지 않는다(DD-R34-20 ③) · nowheel · nopan = 상자 안 굴림 · 끌기 · 두 번 누름을 그래프와 뗀다.
+  const stop = (e: MouseEvent): void => e.stopPropagation();
+  return (
+    <div
+      role="alert"
+      className="nowheel nopan absolute left-0 select-text"
+      style={{ top }}
+      onClick={stop}
+      onDoubleClick={stop}
+    >
+      <ExceptionBox
+        attrs={span.attributes}
+        tail={brokenTail(span.spanKind)}
+        tabIndex={0}
+        className="cursor-text overflow-y-auto"
+        style={{ width: BROKEN_BOX_W, maxHeight: BROKEN_BOX_MAX_H }}
+      />
+    </div>
+  );
 }
 
 export function SpanNode({ data, selected }: NodeProps<SpanFlowNode>): ReactNode {
-  const { span } = data;
-  const isError = span.status === 'ERROR';
-  const durationMs = span.endTime - span.startTime;
-  const r = computeRadius(durationMs, isError);
-  const fill = spanKindHex(span.spanKind);
-
-  // 사용자 명시 + mockup 박제: 라벨을 두 줄로 분리 ("DashboardController" / "#getSystemInfo").
-  // shortenOperation 결과의 # 기준 split. '#' 없는 단순 이름(jdbc.execute 등)은 한 줄.
-  // [Phase AB / R31] AC-R31-26/AC-R31-31 · DD-R31-21 — CLIENT 만 두 줄 × 줄마다 28 글자(「HTTP POST」 / 「호스트:포트경로…」).
-  //   CLIENT 이름에는 '#' 가 없어 옛 규칙이면 URL 이 한 줄로 통째 실려 노드 틀 180 px 을 넘는다. 다른 종류는 옛 규칙 그대로(AC-R31-68).
-  const shortened = shortenOperation(span.operationName);
-  const hashIdx = shortened.indexOf('#');
-  const [labelLine1, labelLine2]: [string, string | null] =
-    span.spanKind === 'CLIENT'
-      ? fitTwoLines(shortened, CLIENT_LABEL_LINE_MAX_CHARS)
-      : hashIdx === -1
-        ? [shortened, null]
-        : [shortened.substring(0, hashIdx), shortened.substring(hashIdx)]; // "#method"
-
-  // spanKind 별 부가 정보 — HTTP path / SQL kind. mockup 박제: 노드 아래.
+  const { span, broken } = data;
+  const box = nodeBox(span, broken);
+  const [line1, line2] = labelLines(span);
   const secondary = secondaryLabel(span);
-
-  const cx = NODE_W / 2;
-  // 라벨이 두 줄이면 첫 줄을 11px 위로 올림 (두 줄 자리 확보), 둘째 줄은 기존 위치.
-  const labelY1 = labelLine2 !== null
-    ? CIRCLE_CY - r - LABEL_GAP - 11
-    : CIRCLE_CY - r - LABEL_GAP;
-  const labelY2 = CIRCLE_CY - r - LABEL_GAP; // 라벨 두 번째 줄 (한 줄일 때는 미사용)
-
-  // secondary는 노드 아래 (mockup line 39-42 패턴), selected pill은 그 아래로 밀어냄.
-  const secondaryBelowY = CIRCLE_CY + r + 10;
-  const pillY = secondary
-    ? secondaryBelowY + PILL_GAP
-    : CIRCLE_CY + r + PILL_GAP;
-  const pillTextY = pillY + 14;
-
+  const boxTop = NODE_H + (secondary ? LOWER_LINE_H : 0) + BROKEN_GAP; // 68 또는 86 — 덩이 높이 254 안
+  // 끊긴 역은 덩이가 알약보다 넓다 — 오른쪽 손잡이를 알약 끝에(보통 역 = 0).
+  const rightOffset = box.width - box.pillWidth;
+  const pillClass = [
+    'flex items-center gap-2.5 rounded-[30px] text-left cursor-pointer',
+    'focus-visible:outline-3 focus-visible:outline-stone-900',
+    selected
+      ? 'ring-3 ring-stone-900 ring-offset-4 ring-offset-white focus-visible:outline-offset-[9px]'
+      : 'focus-visible:outline-offset-3',
+    broken
+      ? 'border-[3px] border-status-error bg-status-error-tint px-2.5'
+      : `border-2 ${spanKindBorderClass(span.spanKind)} bg-white px-[11px]`,
+  ].join(' ');
   return (
-    <div
-      className="relative"
-      style={{ width: NODE_W, height: NODE_H }}
-      title={span.operationName}
-    >
+    <div className="relative" style={{ width: box.width, height: box.height }}>
       {/*
-       * React Flow handles — invisible. 0.1.1 버전: 부모-자식 관계의 두 가지 케이스 지원.
-       *   - 자식 1개 (단일 경로) : forward(in/out, top 26) + reverse(out-rev/in-rev, top 34) 두 line
-       *   - 자식 2개 이상 (분기) : forward(in/out) 한 line + 양쪽 화살촉 (시각 단순화)
-       * 케이스 결정은 layout.ts에서. handle 4개 모두 등록.
+       * React Flow 손잡이 넷 — 보이지 않음. 부모-자식 두 갈래(단일 경로 = 가는 선 위 26 + 돌아오는 선 아래 34 ·
+       *   분기 = 한 선 양쪽 화살촉)는 layout.ts 가 고른다.
+       * [R34 · 부록 B1.3] 오른쪽 손잡이는 알약 끝(`right` = 덩이 폭 − 알약 폭) — 끊긴 역에서 자식 선이 상자 끝이 아니라 알약 끝에서 나간다.
        */}
-      <Handle
-        id="in"
-        type="target"
-        position={Position.Left}
-        style={{ top: 26, opacity: 0, pointerEvents: 'none' }}
-      />
-      <Handle
-        id="out-rev"
-        type="source"
-        position={Position.Left}
-        style={{ top: 34, opacity: 0, pointerEvents: 'none' }}
-      />
-      <svg
-        width={NODE_W}
-        height={NODE_H}
-        viewBox={`0 0 ${NODE_W} ${NODE_H}`}
-        style={{ overflow: 'visible' }}
-      >
-        {/*
-         * 라벨: 노드 위쪽 가로 중앙 (AC-02-3, AC-02-4).
-         * Phase F2 fix² (US-02, AC-02-1/2/3): fontSize 11 → 10 으로 1px 축소.
-         * mockup 고정 — operationName 라벨이 mockup 의 작은 폰트와 일치하도록
-         * 단일 axis (강조/비강조 axis 도입은 0.2 이연). dagre nodesep/ranksep
-         * 영향은 라벨 폭이 줄어드는 안전 방향이라 무영향.
-         */}
-        {/* 라벨 첫 줄 — 클래스명 / 단일 이름 */}
-        <text
-          x={cx}
-          y={labelY1}
-          textAnchor="middle"
-          fontSize={10}
-          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-          fill={LABEL_FG}
-          className="select-none"
+      <Handle id="in" type="target" position={Position.Left} style={{ top: 26, opacity: 0, pointerEvents: 'none' }} />
+      <Handle id="out-rev" type="source" position={Position.Left} style={{ top: 34, opacity: 0, pointerEvents: 'none' }} />
+      <div className="relative" style={{ width: box.pillWidth, height: NODE_H }} title={span.operationName}>
+        <button
+          type="button"
+          aria-label={span.operationName}
+          aria-pressed={selected}
+          className={pillClass}
+          style={{ width: box.pillWidth, height: NODE_H }}
         >
-          {labelLine1}
-        </text>
-
-        {/* 라벨 두 번째 줄 — "#method" (있을 때만) */}
-        {labelLine2 !== null && (
-          <text
-            x={cx}
-            y={labelY2}
-            textAnchor="middle"
-            fontSize={10}
-            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-            fill={LABEL_FG}
-            className="select-none"
-          >
-            {labelLine2}
-          </text>
-        )}
-
-        {/* Mockup 박제: spanKind 별 secondary text는 노드 아래 (selected pill 위) */}
-        {secondary && (
-          <text
-            x={cx}
-            y={secondaryBelowY}
-            textAnchor="middle"
-            fontSize={9}
-            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-            fill="#888780"
-            className="select-none"
-          >
-            {secondary}
-          </text>
-        )}
-
-        {/* selected 외곽 ring (mockup 박제 — 본체보다 r+5, opacity 0.55) */}
-        {selected && (
-          <circle
-            cx={cx}
-            cy={CIRCLE_CY}
-            r={r + 5}
-            fill="none"
-            stroke={SELECTED_RING_HEX}
-            strokeWidth={2}
-            opacity={0.55}
+          <span
+            aria-hidden="true"
+            className={
+              broken
+                ? 'size-3 shrink-0 rounded-full border-2 border-status-error'
+                : `size-3 shrink-0 rounded-full ${spanKindDotClass(span.spanKind)}`
+            }
           />
-        )}
-
-        {/* error ring (FR-09 — 본체와 동일 좌표/반지름, stroke 만 추가) */}
-        {isError && (
-          <circle
-            cx={cx}
-            cy={CIRCLE_CY}
-            r={r}
-            fill="none"
-            stroke={ERROR_RING_HEX}
-            strokeWidth={2}
-          />
-        )}
-
-        {/* 본체 원형 (FR-01) */}
-        <circle cx={cx} cy={CIRCLE_CY} r={r} fill={fill} />
-
-        {/* selected 알약 (FR-08, mockup 박제 — 노드 아래) */}
+          <span className="min-w-0 flex-1 font-mono text-[12.5px] leading-[18px] text-stone-900">
+            <span className="block truncate font-semibold">{line1}</span>
+            {line2 !== null && <span className="block truncate">{line2}</span>}
+          </span>
+        </button>
         {selected && (
-          <g>
-            <rect
-              x={cx - PILL_W / 2}
-              y={pillY}
-              width={PILL_W}
-              height={PILL_H}
-              rx={PILL_RX}
-              fill={SELECTED_PILL_BG}
-            />
-            <text
-              x={cx}
-              y={pillTextY}
-              textAnchor="middle"
-              fontSize={10}
-              fontWeight={500}
-              fill={SELECTED_PILL_FG}
-            >
-              selected
-            </text>
-          </g>
+          <span
+            aria-hidden="true"
+            className="absolute -right-2 -top-2.5 rounded-full bg-stone-900 px-2 text-[10px] font-medium leading-5 text-white"
+          >
+            selected
+          </span>
         )}
-      </svg>
+      </div>
+      {secondary && (
+        <p
+          className="absolute left-0 truncate text-center font-mono text-[11px] leading-4 text-stone-500"
+          style={{ top: NODE_H + 2, width: box.pillWidth }}
+        >
+          {secondary}
+        </p>
+      )}
+      {broken && <BrokenBox span={span} top={boxTop} />}
       <Handle
         id="out"
         type="source"
         position={Position.Right}
-        style={{ top: 26, opacity: 0, pointerEvents: 'none' }}
+        style={{ top: 26, right: rightOffset, opacity: 0, pointerEvents: 'none' }}
       />
       <Handle
         id="in-rev"
         type="target"
         position={Position.Right}
-        style={{ top: 34, opacity: 0, pointerEvents: 'none' }}
+        style={{ top: 34, right: rightOffset, opacity: 0, pointerEvents: 'none' }}
       />
     </div>
   );

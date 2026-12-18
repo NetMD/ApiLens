@@ -5,9 +5,13 @@
 //   2. 분기 자식 (parent 자식 2개 이상) → 한 edge per child, markerStart + markerEnd 양방향
 //   3. ERROR 자식 → reverse 생략 (단일 경로) / markerStart 생략 (분기)
 //   4. 빈 배열, 1 span, orphan 케이스
+//   5. [R34 · DT-R34-8] 오류 경로 색(경로 위 정상 중간 역의 선 = 오류 색 · 그 역의 응답 선은 남음) · 끊긴 역 판정과 덩이 높이 ·
+//      가변 폭 역이 한 열에 있어도 세로 겹침 0
 import { describe, expect, it } from 'vitest';
 import type { SpanDetail, SpanKind, TraceStatus } from '../../../types/api';
+import { STATUS_HEX } from '../../../lib/colors';
 import { __LAYOUT_PARAMS__, computeLayout } from '../layout';
+import { BROKEN_BLOCK_H, nodeBox } from '../nodeBox';
 
 function span(
   spanId: string,
@@ -102,7 +106,7 @@ describe('computeLayout', () => {
     expect(r.edges).toHaveLength(0);
   });
 
-  it('ERROR 자식 (단일 경로) → forward edge 1개만, stroke 빨강(#E24B4A)', () => {
+  it('ERROR 자식 (단일 경로) → forward edge 1개만, stroke 오류 색', () => {
     // ERROR span은 응답이 없으므로(throw) reverse line 자체 미생성 (단일 경로 케이스).
     const spans = [
       span('A', null, 'SERVER'),
@@ -113,9 +117,9 @@ describe('computeLayout', () => {
     const e = r.edges[0]!;
     const stroke = (e.style as { stroke: string }).stroke;
     expect(stroke).toBe(__LAYOUT_PARAMS__.EDGE_STROKE_ERROR);
-    expect(stroke).toBe('#E24B4A');
+    expect(stroke).toBe(STATUS_HEX.error);
     expect(e.markerEnd).toBeDefined();
-    expect((e.markerEnd as { color: string }).color).toBe('#E24B4A');
+    expect((e.markerEnd as { color: string }).color).toBe(STATUS_HEX.error);
     // 단일 경로 forward는 markerStart 없음 (reverse가 별도 edge로 표시됐어야 했지만 ERROR라 생략).
     expect(e.markerStart).toBeUndefined();
     expect((e.data as { direction?: string }).direction).toBe('in');
@@ -139,8 +143,9 @@ describe('computeLayout', () => {
 
   // v0.1.1: 부모 → 다중 자식 분기 시 곡선이 부모 옆 좁은 영역에 뭉치는 문제 해소를 위해
   // NODESEP 50→70, RANKSEP 80→150 으로 상향 (사용자 명시 "한 점에 뭉침" 회귀 가드).
-  it('__LAYOUT_PARAMS__ 박제: NODE_W=180, NODE_H=60, NODESEP=70, RANKSEP=150', () => {
-    expect(__LAYOUT_PARAMS__.NODE_W).toBe(180);
+  it('__LAYOUT_PARAMS__ 고정 값: NODE_MIN_W=160, NODE_MAX_W=264, NODE_H=60, NODESEP=70, RANKSEP=150', () => {
+    expect(__LAYOUT_PARAMS__.NODE_MIN_W).toBe(160);
+    expect(__LAYOUT_PARAMS__.NODE_MAX_W).toBe(264);
     expect(__LAYOUT_PARAMS__.NODE_H).toBe(60);
     expect(__LAYOUT_PARAMS__.NODESEP).toBe(70);
     expect(__LAYOUT_PARAMS__.RANKSEP).toBe(150);
@@ -172,5 +177,75 @@ describe('computeLayout', () => {
     expect(r.nodes).toHaveLength(1);
     expect(r.edges).toHaveLength(0);
     expect(r.nodes[0]!.id).toBe('C');
+  });
+
+  // ── [R34 · DT-R34-8 · AC-R34-04-6 · 7 · 11] 오류 경로 · 끊긴 역 · 가변 폭 ─────────────────────────────
+  // CLAUDE.md 「UI 디자인 철학」 인용: 「에러 시 stack trace 즉시 표시 — 노드가 빨갛게 멈추고 옆에 에러 박스」 ·
+  //   「수평 시간 흐름」. 선 색 = 오류 경로 · 응답 선 판정 = 자식 자신이 ERROR(두 변수 · DG-R34-6).
+  const edge = (r: ReturnType<typeof computeLayout>, id: string) => r.edges.find((e) => e.id === id);
+  const strokeOf = (r: ReturnType<typeof computeLayout>, id: string): string =>
+    (edge(r, id)!.style as { stroke: string }).stroke;
+  const brokenOf = (r: ReturnType<typeof computeLayout>): string[] =>
+    r.nodes.filter((n) => n.data.broken).map((n) => n.id).sort();
+
+  it('paintsTheWholePathToTheBrokenSpanInErrorColorAndKeepsTheReturnLineOfAHealthyMiddleSpan — A → B → C(ERROR)', () => {
+    const r = computeLayout([span('A', null, 'SERVER'), span('B', 'A'), span('C', 'B', 'DB', 'ERROR')]);
+    expect(strokeOf(r, 'A-B')).toBe(STATUS_HEX.error);
+    expect(strokeOf(r, 'B-C')).toBe(STATUS_HEX.error);
+    // 경로 위 정상 중간 역 B 의 응답 선은 남는다 · 끊긴 C 의 응답 선은 없다.
+    expect(edge(r, 'B-A-rev')).toBeDefined();
+    expect(edge(r, 'C-B-rev')).toBeUndefined();
+    expect(brokenOf(r)).toEqual(['C']);
+    for (const e of r.edges) expect((e.style as { strokeWidth: number }).strokeWidth).toBe(__LAYOUT_PARAMS__.EDGE_STROKE_WIDTH);
+  });
+
+  it('usesInkColorOffTheErrorPath — A → {B(ERROR), D} 갈림', () => {
+    const r = computeLayout([span('A', null, 'SERVER'), span('B', 'A', 'DB', 'ERROR'), span('D', 'A')]);
+    expect(strokeOf(r, 'A-B')).toBe(STATUS_HEX.error);
+    expect(edge(r, 'A-B')!.markerStart).toBeUndefined();
+    expect(strokeOf(r, 'A-D')).toBe(__LAYOUT_PARAMS__.EDGE_STROKE_INK);
+    expect(edge(r, 'A-D')!.markerStart).toBeDefined();
+  });
+
+  it.each([
+    ['A(ERROR) 하나', [span('A', null, 'SERVER', 'ERROR')], ['A']],
+    ['A → B(ERROR) · A → C(ERROR)', [span('A', null), span('B', 'A', 'DB', 'ERROR'), span('C', 'A', 'CLIENT', 'ERROR')], ['B', 'C']],
+    // 직접 자식 정의 — A 의 직접 자식 B 는 OK 라 A 도 끊긴 역(부록 B 미결 ① · 설계 검토 판정 거리).
+    ['A(ERROR) → B(OK) → C(ERROR)', [span('A', null, 'SERVER', 'ERROR'), span('B', 'A'), span('C', 'B', 'DB', 'ERROR')], ['A', 'C']],
+    ['떠돌이 B(부모 GHOST · ERROR)', [span('A', null), span('B', 'GHOST', 'DB', 'ERROR')], ['B']],
+  ] as const)('marksBrokenSpansWithTheFixedBlockHeight — %s', (_name, spans, expected) => {
+    const r = computeLayout(spans);
+    expect(brokenOf(r)).toEqual([...expected]);
+    for (const n of r.nodes) {
+      const b = nodeBox(n.data.span, n.data.broken);
+      expect(b.height).toBe(n.data.broken ? BROKEN_BLOCK_H : __LAYOUT_PARAMS__.NODE_H);
+    }
+    expect(BROKEN_BLOCK_H).toBe(254);
+    if (spans.length === 3 && spans[0]!.status === 'ERROR') {
+      // A(ERROR) → B(OK) → C(ERROR): 선 둘 모두 오류 색.
+      expect(strokeOf(r, 'A-B')).toBe(STATUS_HEX.error);
+      expect(strokeOf(r, 'B-C')).toBe(STATUS_HEX.error);
+    }
+  });
+
+  it('keepsSpansOfMixedWidthsInOneColumnFromOverlapping — 폭 160 · 264 · 끊긴 320', () => {
+    const spans = [
+      span('root', null, 'SERVER'),
+      span('s', 'root', 'DB'),
+      { ...span('w', 'root'), operationName: 'x'.repeat(60) },
+      span('e', 'root', 'CLIENT', 'ERROR'),
+    ];
+    const r = computeLayout(spans);
+    const col = r.nodes
+      .filter((n) => n.id !== 'root')
+      .map((n) => {
+        const b = nodeBox(n.data.span, n.data.broken);
+        return { id: n.id, cx: n.position.x + b.width / 2, top: n.position.y, bottom: n.position.y + b.height, w: b.width };
+      })
+      .sort((a, b) => a.top - b.top);
+    // 전제 — 세 폭이 실제로 다르고(160 · 264 · 320) 한 열(같은 가운데 x)에 섰다.
+    expect(col.map((c) => c.w).sort((a, b) => a - b)).toEqual([160, 264, 320]);
+    for (const c of col) expect(c.cx).toBeCloseTo(col[0]!.cx, 5);
+    for (let i = 1; i < col.length; i++) expect(col[i]!.top).toBeGreaterThan(col[i - 1]!.bottom);
   });
 });

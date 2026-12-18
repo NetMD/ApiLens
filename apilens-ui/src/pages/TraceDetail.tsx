@@ -1,9 +1,10 @@
-// Phase F2 — Trace 상세 화면 (노드 그래프 + 선택 노드 카드).
+// Trace 상세 화면 (노드 그래프 + 고른 역 패널).
 //
-// STEP 1: 헤더 + 데이터 페치 + 4종 BL-08 메시지 분기.
-// STEP 2: TraceGraph + selectedSpanId state + ESC keydown 리스너.
-// STEP 3: 수직 4 row 페이지 레이아웃 (header / graph / legend / card).
-// STEP 4: PayloadView lazy (SelectedSpanCard 내부).
+// [R34 · DD-R34-19 · UXD-R34-13 · 부록 B4.1] 옛 결정 「흰 머리 줄 / 그래프 / 범례 줄 / 카드 — 수직 4 row」(F2 fix³) →
+//   R34 노선도에서 「어두운 띠(NavHeader) → 머리 줄(본문 첫 줄 · 옮긴 <header>) → 그래프 카드(범례 = 카드 머리) → 3칸 패널」로 바뀜.
+//   그래프 방향은 가로 그대로(rankdir 'LR' · components/TraceGraph/layout.ts).
+//   CLAUDE.md 「UI 디자인 철학」 인용: 「수평 시간 흐름 — 왼쪽=시작점(브라우저), 오른쪽=DB/외부 API. 수직 레이아웃 절대 안 씀」
+//   — 쪽 배치가 위아래로 쌓여도 노드 그래프 방향은 가로다(F2 fix³ AC-05-2 의 의미 분리 그대로).
 //
 // BL-08 사용자 노출 메시지 정책:
 // - trace 404 → "trace를 불러올 수 없습니다."
@@ -26,6 +27,7 @@ import { SLOW_THRESHOLD_MS } from '../lib/colors';
 import { TraceGraph } from '../components/TraceGraph';
 import { Legend } from '../components/TraceGraph/Legend';
 import { SelectedSpanCard } from '../components/SelectedSpanCard';
+import { NavHeader } from '../components/NavHeader';
 
 /**
  * Mockup 박제: SelectedSpanCard 헤더의 " · 1 child slow" 요약 계산.
@@ -117,90 +119,83 @@ export function TraceDetail(): ReactNode {
   const selectedSpan = spans.find((s) => s.spanId === selectedSpanId) ?? null;
   const isErr = trace?.status === 'ERROR' || trace?.hasError === true;
 
-  // [Phase F2 fix³] AC-01-1/2/3/4 — 페이지 레이아웃 수직 4 row 재작성
-  //   (header / graph / legend / card). F2 fix² 의 grid 2-column (좌측 그래프 + 우측 360 sidebar)
-  //   외피 구조 폐기. 사용자 명시 비협상 결정 (PM §0 / planner §0 / design §0).
-  //
-  // CLAUDE.md "수직 레이아웃 절대 금지" 의미 분리 (AC-05-2):
-  //   - 노드 그래프 방향 (LR/TB) = 보존 (rankdir: 'LR' apilens-ui/src/components/TraceGraph/layout.ts)
-  //   - 페이지 레이아웃 = mockup 일치 수직 4 row (사용자 명시 비협상)
-  //
-  // 직전 라운드 회고 §7 모범 패턴 (CLAUDE.md vs mockup 충돌 자체 재해석) 본 phase 비활성.
   return (
     <div className="flex h-full flex-col bg-stone-50">
-      {/* Row 1: 헤더 (기존 보존) */}
-      <header className="flex h-14 items-center gap-3 border-b border-stone-200 bg-white px-6">
-        <Link
-          to={{ pathname: '/', search: searchAcrossRoutes(searchParams) }}
-          className="text-sm text-stone-500 hover:text-stone-900"
-          aria-label="Back to dashboard"
-        >
-          ←
-        </Link>
-        {/* mockup 박제: ← back  trace <short-id>  <METHOD> <path>  ─── duration · status */}
-        {/* [Phase AB / R31] AC-R31-37/38/39/40 · DD-R31-22 — 머리글 한 줄 끝 줄임(백로그 AR-R29-21 결함 ① ②).
-            이름 칸 = min-w-0 truncate(줄이면 「…」 · 한 줄 · h-14 그대로) + 마우스 올림 글 = trace.rootOperation 원문(모든 종류).
-            양옆 칸(trace 짧은 번호 · 오른쪽 걸린 시간 · 상태 · ERR) = shrink-0 — 긴 이름이 그 칸을 밀어내지 않게. */}
-        {traceId && (
-          <span className="shrink-0 font-mono text-xs text-stone-500">
-            trace {traceId.slice(0, 8)}
-          </span>
-        )}
-        <span
-          className="min-w-0 truncate font-mono text-base font-semibold text-stone-900"
-          title={trace?.rootOperation}
-        >
-          {trace
-            ? shortenOperation(rootHttpDescription(spans, trace.rootOperation))
-            : 'Trace'}
-        </span>
-        <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-sm text-stone-500">
-          {trace && (
-            <>
-              <span>{formatDuration(trace.durationMs)}</span>
-              <span>·</span>
-              <span>{trace.status}</span>
-              {isErr && (
-                <span className="rounded bg-[#FEE2E2] px-2 py-0.5 text-xs font-semibold text-status-error">
-                  ERR
-                </span>
-              )}
-            </>
-          )}
-        </span>
-      </header>
-
-      {/* Row 2 + 3 + 4: 본문. flex-col 단일 컨테이너. */}
+      {/* [R34 · DD-R34-19] 띠 얹기 — 다른 화면과 같은 어두운 띠(메뉴 링크는 searchAcrossRoutes 로 조건을 넘긴다 · HV-R34-5). */}
+      <NavHeader />
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Row 2: 그래프 — flex-1 (가용 세로 공간 점유), min-h-[360px] 보장 (D-06) */}
-        <div className="min-h-[360px] flex-1 px-4 pt-3.5 pb-1">
-          {isLoading && <TraceLoadingState />}
-          {isError && <TraceErrorState error={error} />}
-          {!isLoading && !isError && data && (
-            <TraceGraph
-              spans={spans}
-              selectedSpanId={selectedSpanId}
-              onSelectSpan={setSelectedSpanId}
-              traceId={traceId ?? ''}
-            />
+        {/* [R34 · DD-R34-19 정정(screen:DVS-R34-14)] 옮긴 머리 줄 — 요소 이름 · h-14 · ml-auto 그대로 · shrink-0 더함 ·
+            bg-white · border-b 뺌(밝은 본문 첫 줄). TraceDetailHeader.test.tsx 0줄 고침. */}
+        <header className="flex h-14 shrink-0 items-center gap-3 px-6">
+          <Link
+            to={{ pathname: '/', search: searchAcrossRoutes(searchParams) }}
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-stone-600 hover:bg-stone-100 hover:text-stone-900 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-stone-900"
+            aria-label="Back to dashboard"
+          >
+            ←
+          </Link>
+          {/* 옛 시안에서 온 차례 · R34 에서도 그대로: ← back  trace <short-id>  <METHOD> <path>  ─── duration · status */}
+          {/* [Phase AB / R31] AC-R31-37/38/39/40 · DD-R31-22 — 머리글 한 줄 끝 줄임(백로그 AR-R29-21 결함 ① ②).
+              이름 칸 = min-w-0 truncate(줄이면 「…」 · 한 줄 · h-14 그대로) + 마우스 올림 글 = trace.rootOperation 원문(모든 종류).
+              양옆 칸(trace 짧은 번호 · 오른쪽 걸린 시간 · 상태 · ERR) = shrink-0 — 긴 이름이 그 칸을 밀어내지 않게. */}
+          {traceId && (
+            <span className="shrink-0 font-mono text-xs text-stone-500">
+              trace {traceId.slice(0, 8)}
+            </span>
           )}
+          <span
+            className="min-w-0 truncate font-mono text-2xl font-semibold text-stone-900"
+            title={trace?.rootOperation}
+          >
+            {trace
+              ? shortenOperation(rootHttpDescription(spans, trace.rootOperation))
+              : 'Trace'}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-sm text-stone-500">
+            {trace && (
+              <>
+                <span>{formatDuration(trace.durationMs)}</span>
+                <span>·</span>
+                <span>{trace.status}</span>
+                {isErr && (
+                  <span className="rounded bg-status-error-strong px-2 py-0.5 text-xs font-semibold text-white">
+                    ERR
+                  </span>
+                )}
+              </>
+            )}
+          </span>
+        </header>
+
+        {/* 그래프 카드 — 범례 = 카드 머리(UXD-R34-13) · 최소 높이 360px(D-06 승계) */}
+        <div className="mx-4 flex min-h-[360px] flex-1 flex-col overflow-hidden rounded-[10px] border border-stone-200 bg-white">
+          {!isLoading && !isError && data && spans.length > 0 && (
+            <div className="shrink-0 border-b border-stone-200 px-4 py-2">
+              <Legend />
+            </div>
+          )}
+          <div className="min-h-0 flex-1">
+            {isLoading && <TraceLoadingState />}
+            {isError && <TraceErrorState error={error} />}
+            {!isLoading && !isError && data && (
+              <TraceGraph
+                spans={spans}
+                selectedSpanId={selectedSpanId}
+                onSelectSpan={setSelectedSpanId}
+                traceId={traceId ?? ''}
+              />
+            )}
+          </div>
         </div>
 
-        {/* Row 3: 범례 — 데이터 있을 때만 표시 (기존 동작 보존) */}
-        {!isLoading && !isError && data && spans.length > 0 && (
-          <div className="shrink-0 px-4 pb-1 pt-1">
-            <Legend />
-          </div>
-        )}
-
-        {/* Row 4: 선택 노드 카드 — 외피 항상 그려짐 (자리 유지), 콘텐츠만 분기 (AC-02-2) */}
+        {/* 3칸 패널 — 외피 항상 그려짐 (자리 유지), 콘텐츠만 분기 (AC-02-2) */}
         {!isLoading && !isError && data && spans.length > 0 && traceId && (() => {
           const summary = computeChildSummary(selectedSpan, spans);
           return (
             <SelectedSpanCard
               traceId={traceId}
               span={selectedSpan}
-              className="mx-4 mt-1 mb-4 shrink-0"
+              className="mx-4 mt-3 mb-4 shrink-0"
               {...(summary !== undefined ? { childSummary: summary } : {})}
             />
           );
