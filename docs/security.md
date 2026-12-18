@@ -1,20 +1,20 @@
-# 보안 공지 대조표 | Security advisories check (v0.11.2)
+# 보안 공지 대조표 | Security advisories check (v0.12.0)
 
-ApiLens v0.11.2 가 쓰는 부품에 대해 **공식 페이지에서 직접 확인한** 보안 공지만 싣습니다.
+ApiLens v0.12.0 가 쓰는 부품에 대해 **공식 페이지에서 직접 확인한** 보안 공지만 싣습니다.
 공식 페이지를 열지 못했거나 공지 번호를 찾지 못한 항목은 싣지 않았습니다.
 
 This table lists only advisories that were **checked on the official source page** for the components that
-ApiLens v0.11.2 ships with. Advisories that could not be confirmed on an official page are not listed.
+ApiLens v0.12.0 ships with. Advisories that could not be confirmed on an official page are not listed.
 
 - 확인 시각은 표마다 「확인 시각」 칸에 있습니다 — 한 행씩 따로 잰 시각이 아니라 그 묶음을 확인한 시간대(KST)입니다. 이 문서는 그 시각의 공지 내용이고, 그 뒤에 나온 공지는 들어 있지 않습니다.
-- 「v0.11.2 판」은 빌드가 실제로 고른 판입니다(`./gradlew dependencies` · npm 잠금 파일).
+- 「v0.12.0 판」은 빌드가 실제로 고른 판입니다(`./gradlew dependencies` · npm 잠금 파일).
 - 「성립 조건」은 공지가 말하는 조건이고, 「ApiLens」 칸은 그 조건이 이 제품 코드 · 설정에 있는지 확인한 결과입니다.
 - 판정: **고침** = 이번 판올림으로 고침판 위에 있습니다 · **해당 없음** = 고침판 위이거나 조건이 이 제품에 없습니다 · **해당 없음(판은 범위 안)** = 판은 공지 범위 안이지만 성립 조건이 이 제품에 없습니다 / in range, but the condition does not apply here.
 - 「확인한 목록」: https://spring.io/security · https://tomcat.apache.org/security-11.html · https://www.sqlite.org/cves.html · https://logback.qos.ch/news.html · GitHub 저장소 공지 목록(`FasterXML/jackson-databind` · `FasterXML/jackson-core` · `FasterXML/jackson-dataformats-text` · `FasterXML/jackson-modules-java8` · `FasterXML/jackson-annotations` · `xerial/sqlite-jdbc` · `hibernate/hibernate-orm` · `springdoc/springdoc-openapi`) · https://www.oracle.com/security-alerts/cspunov2026.html · https://openjdk.org/groups/vulnerability/advisories/ — 공지를 하나씩이 아니라 목록 페이지 전체로 훑었습니다 / Checked lists: the pages above, read as whole lists rather than advisory by advisory.
 
 ## 서버(collector) — Spring Boot 4.1.3 · Spring Framework 7.0.11 · Tomcat 11.0.27
 
-| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.11.2 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
+| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.12.0 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
 |---|---|---|---|---|---|---|---|---|---|
 | CVE-2026-47890 | LOW | Framework 6.2.0–6.2.19 · 7.0.0–7.0.8 → 7.0.9 | 7.0.11 | SSE 로 view fragment 를 보냄 | SSE · view fragment 쓰는 코드 0 | 고침 | — | 2026-10-28 20:13~21:31 | https://spring.io/security/cve-2026-47890 |
 | CVE-2026-47888 | MEDIUM | Framework 6.2.0–6.2.19 · 7.0.0–7.0.8 → 7.0.9 | 7.0.11 | Spring RSocket 사용 | RSocket 의존 0 | 고침 | — | 2026-10-28 20:13~21:31 | https://spring.io/security/cve-2026-47888 |
@@ -57,7 +57,7 @@ ApiLens v0.11.2 ships with. Advisories that could not be confirmed on an officia
 
 ## JSON — 서버 Jackson 3 3.1.8 · 서버 Jackson 2 2.21.8 · 서버 jackson-dataformat-yaml 2.21.8 · agent Jackson 2 2.18.12
 
-| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.11.2 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
+| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.12.0 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
 |---|---|---|---|---|---|---|---|---|---|
 | CVE-2026-54512 | high | 2.10.0–2.18.7 → 2.18.8 · 2.19.0–2.21.3 → 2.21.4 · 3.0.0–3.1.3 → 3.1.4 | 3.1.8 · 2.21.8 · 2.18.12 | 다형 타입 역직렬화 | 다형 타입 설정 0 | 고침 | 다형 타입을 켤 때 | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-j3rv-43j4-c7qm |
 | CVE-2026-83557 | medium | 2.11.0 – < 2.18.10 → 2.18.10 · 2.19.0 – < 2.21.6 → 2.21.6 · 3.0.0 – < 3.1.6 → 3.1.6 | 같음 | 다형 타입 검증기 | 다형 타입 설정 0 | 고침 | 같음 | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-gx83-3vf8-gh7j |
@@ -73,7 +73,7 @@ ApiLens v0.11.2 ships with. Advisories that could not be confirmed on an officia
 
 ## 저장소 — SQLite 3.54.1 (sqlite-jdbc 3.54.1.0)
 
-| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.11.2 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
+| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.12.0 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
 |---|---|---|---|---|---|---|---|---|---|
 | CVE-2025-6965 | (SQLite 공지 표에 심각도 칸 없음) | < 3.50.2 → 3.50.2 | 3.54.1 | 공격자가 임의 SQL 을 넣을 수 있음 | SQL 은 고정 문장 · 요청 값은 바인딩으로만 | 고침 | — | 2026-10-28 20:13~21:31 | https://www.sqlite.org/cves.html |
 | CVE-2026-11822 · CVE-2026-11824 | (같음) | < 3.53.2 → 3.53.2 | 3.54.1 | 임의 SQL + FTS5 + DEFENSIVE 꺼짐 | FTS5 사용 0 | 고침 | 전문 검색(FTS5)을 들일 때 | 2026-10-28 20:13~21:31 | https://www.sqlite.org/cves.html |
@@ -93,23 +93,25 @@ ApiLens v0.11.2 ships with. Advisories that could not be confirmed on an officia
 
 ## JDK — 수집기를 띄우는 JDK | JDK for the collector
 
-| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.11.2 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
+| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.12.0 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
 |---|---|---|---|---|---|---|---|---|---|
 | CVE-2026-114938(Java4Shell) | 8.1 High | Oracle Java SE 8u511b33-perf · 17.0.21.0.3 · 21.0.13.0.3 · 25.0.5.0.3 · 27.0.1.0.3 과 그 앞 판(OpenJDK 공지도 그 이하 전부) → 2026-11 정기 패치판 | 설치한 JDK(제품이 고르지 않음) | x86-64 AVX-512 VBMI 호스트 + 고쳐지지 않은 JDK | `/v1/traces` 의 `cursor` 값을 JDK Base64 디코더로 푸는 한 자리 · API 키를 켜면 키를 가진 호출자만 닿음 | 호스트 JDK 에 따름 | x86-64 호스트에 올릴 때 | 2026-11-21 05:17~05:31 | https://www.oracle.com/security-alerts/cspunov2026.html |
 
 - 이 행의 판정은 위 세 낱말 밖입니다. 수집기를 띄우는 JDK 는 설치하는 쪽이 고르므로, 이 제품이 고칠 수도 없고 「해당 없음」이라 말할 수도 없습니다. Oracle 공지는 영향 판만 적고 고침판 번호 칸이 없어 번호를 적지 않았습니다. arm64 서버는 성립 조건이 없습니다 / The verdict depends on the JDK you install; arm64 hosts are not affected.
 
-## 화면 — react-router 7.18.3 · vite 6.4.2(개발 도구)
+## 화면 — react-router 7.18.8 · vite 6.4.6(개발 도구) · 글꼴 두 꾸러미
 
-| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.11.2 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
+| 공지 | 공식 심각도 | 영향 범위 → 고침판 | v0.12.0 판 | 성립 조건 | ApiLens | 판정 | 다시 볼 조건 | 확인 시각 | 확인한 곳 |
 |---|---|---|---|---|---|---|---|---|---|
-| CVE-2026-42211 | high | react-router 7.0.0–7.14.1 → 7.14.2 | 7.18.3 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-49rj-9fvp-4h2h |
-| CVE-2026-55685 | high | react-router 7.0.0 – < 7.18.0 → 7.18.0 | 7.18.3 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-chx6-hx7r-mcp5 |
-| CVE-2026-53669 | medium | react-router 6.0.0 – < 7.18.0 → 7.18.0 | 7.18.3 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-wrjc-x8rr-h8h6 |
-| CVE-2026-53667 | medium | react-router 7.11.0 – < 7.18.0 → 7.18.0 | 7.18.3 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-h8fp-f39c-q6mh |
-| CVE-2026-53571 | medium | vite ≤ 6.4.2 → 6.4.3 (7 · 8 계열은 각자) | 6.4.2(개발 도구) | Windows 에서 vite 개발 서버의 `server.fs.deny` 우회 | 배포물은 빌드된 정적 파일이라 vite 개발 서버가 안 들어감 · 개발 서버는 127.0.0.1 에만 뜸 | 해당 없음(배포물 밖) | Windows 에서 개발할 때 · 개발 서버를 네트워크에 열 때(`--host`) · vite 가 배포물에 들어올 때 | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-fx2h-pf6j-xcff |
+| CVE-2026-42211 | high | react-router 7.0.0–7.14.1 → 7.14.2 | 7.18.8 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-49rj-9fvp-4h2h |
+| CVE-2026-55685 | high | react-router 7.0.0 – < 7.18.0 → 7.18.0 | 7.18.8 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-chx6-hx7r-mcp5 |
+| CVE-2026-53669 | medium | react-router 6.0.0 – < 7.18.0 → 7.18.0 | 7.18.8 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-wrjc-x8rr-h8h6 |
+| CVE-2026-53667 | medium | react-router 7.11.0 – < 7.18.0 → 7.18.0 | 7.18.8 | — | 고침판 위 | 해당 없음 | — | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-h8fp-f39c-q6mh |
+| CVE-2026-53571 | medium | vite ≤ 6.4.2 → 6.4.3 (7 · 8 계열은 각자) | 6.4.6(개발 도구) | Windows 에서 vite 개발 서버의 `server.fs.deny` 우회 | 배포물은 빌드된 정적 파일이라 vite 개발 서버가 안 들어감 · 개발 서버는 127.0.0.1 에만 뜸 | 고침 | Windows 에서 개발할 때 · 개발 서버를 네트워크에 열 때(`--host`) · vite 가 배포물에 들어올 때 | 2026-10-28 20:13~21:31 | https://github.com/advisories/GHSA-fx2h-pf6j-xcff |
 
-- vite 6.4.2 에는 위 공지를 포함해 공지 **7건**이 걸려 있습니다(npm 공지 조회 · 2026-10-28 23:10). 그중 5건은 6.4.3 까지 걸려 있어, 위 행의 고침판 6.4.3 으로 올려도 다 닫히지 않습니다. 7건 모두 vite 개발 서버와 그 편집기 열기 기능 쪽 공지라 배포물 밖입니다. 그래서 판을 올리지 않고 받아들였고, 위 「다시 볼 조건」이 되면 다시 봅니다.
+- vite 6.4.2 에 걸려 있던 공지 7건(위 행 포함 · 2026-10-28 23:10 npm 공지 조회 · 모두 개발 서버와 그 편집기 열기 기능 쪽)은 6.4.6 으로 올린 뒤 npm 공지 조회에 더 나오지 않습니다(2026-12-18 18:08). 위 행의 「다시 볼 조건」은 이제 쓰지 않지만 기록으로 둡니다.
+- 글꼴 두 꾸러미 `@fontsource/ibm-plex-sans-kr` 5.3.1 · `@fontsource/ibm-plex-mono` 5.3.2(SIL Open Font License 1.1 · 판 고정 · 설치 스크립트 없음)는 npm 공지 조회에 걸리는 공지가 없습니다(`npm audit --omit=dev` → 0 · 2026-12-18 18:08). 공지가 없어 표에 행이 없습니다.
+- 시험 · 검사 도구(happy-dom · typescript-eslint · minimatch)에는 npm 공지 조회로 공지가 걸려 있지만, 배포물에 들어가지 않는 개발 의존성이라 이 표에 싣지 않습니다(2026-12-18 18:08).
 
 ## 이 대조표가 못 보는 것 | Known limits
 

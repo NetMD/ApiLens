@@ -53,8 +53,11 @@ what value actually hit the database.* It has been dogfooded against a live prod
 | 🗂️ MyBatis 지원 | `@Mapper` 인터페이스 호출을 한 점(`MapperProxy`)으로 자동 추적 |
 | 🛡️ PII 마스킹 내장 | 주민번호·카드번호·password/token 등 기본 룰을 server-side 에서 자동 마스킹 + 룰 관리 UI·라이브 프리뷰 + 악성 정규식(ReDoS) 저장 차단 |
 | 🔐 API Key 인증 (선택) | 관리·조회 API 에 `Authorization: Bearer` 토큰 검증 — 켜면 설정·삭제·조회를 보호, agent 적재(`/v1/spans`)는 면제. 미설정 시 무인증(v0.2 호환) |
-| 🔴 에러 즉시 표시 | 끊긴 노드가 빨갛게 멈추고 옆에 stack trace 박스 |
+| 🔴 에러 즉시 표시 | 끊긴 노드가 빨갛게 멈추고 바로 아래에 오류 상자(stack trace). 시작점에서 오류가 난 노드까지 이어진 선이 빨갛게 그려짐(오류 경로) |
+| 🗂️ 3칸 패널 | Trace 상세에서 노드를 고르면 그래프 아래에 「속성」 · 「PAYLOAD IN」 · 「PAYLOAD OUT」 세 칸이 나란히 보임 (창 폭 1280px 이상은 세 칸 · 768px 이상은 두 칸 · 그보다 좁으면 한 칸씩 아래로) |
 | 📊 응답시간 대시보드 | 시간축 산점도 + 서비스별 필터 + status·operation 검색(차트와 아래 목록에 함께 걸림 · v0.9+) + Live 모드. 차트는 고른 시간 범위 전체를 그림 — 서버가 시간 칸마다 가장 느린 정상 요청 하나와 오류를 대표 점으로 골라 보내고, 차트 아래 범례 줄에 전체 건수와 그린 점 수가 늘 나옴 (v0.9+) · Live 1·5·10분 창에서 차트가 시계에 맞춰 흐름 (v0.8+ — 1분 창에서 가장 잘 보임) · Live 를 끄면 선택한 시간마다 한 칸씩 옆으로 넘어감 · [차트 일시 정지] (v0.8+) |
+| 🔢 대시보드 요약 숫자 | 차트 위에 고른 시간 범위의 「수집된 trace」 · 「오류」 · 「1초 넘김」(오류가 아니면서 1000ms 를 넘은 trace) 건수를 늘 보여 줌 — 차트에 찍힌 점 수가 아니라 범위 전체의 건수 |
+| 🚨 끊긴 요청 칸 | 대시보드 차트 옆 「끊긴 요청」 칸에 그 범위의 오류 요청을 최근 것부터 4건까지 보여 주고, 누르면 Trace 상세로 이동 (조회가 실패하면 칸 안에서 다시 시도 · 차트 일시 정지 때 함께 멈춤) |
 | ⚙️ 설정 페이지 | 보관 기간(기본 30일 — 초과 trace 는 매일 04:00 자동 정리)과 마스킹 룰을 브라우저에서 관리 |
 | 🗜️ 같은 내용 한 번만 저장 | 같은 요청/응답 본문과 같은 SQL 원문을 저장소 전체에서 한 번만 담고 나머지는 가리키기 (v0.7+ — 화면에 보이는 값과 API 응답은 그대로. 얼마나 줄어드는지는 [현재 한계](#현재-한계--current-limitations) 참조) |
 | 🧹 디스크 최적화 | 데이터를 지우지 않고 SQLite `VACUUM` 으로 DB 파일의 빈 공간을 회수 — 설정 페이지 버튼 (수동). 빈 공간이 많이 쌓인 날에는 밤 정리가 설정 페이지에 [최적화] 권고를 띄움 (v0.9+ — 서버 메모리의 판정이라 수집기를 다시 띄운 뒤 첫 밤 정리 전까지는 안 뜸) |
@@ -69,7 +72,7 @@ what value actually hit the database.* It has been dogfooded against a live prod
 | 🏷️ agent 버전 표시 | 서비스 목록에서 각 서비스가 어떤 버전의 agent 로 도는지 확인 (agent 재시작 후 채워짐) |
 | 📖 API 문서 자동화 | 코드에서 OpenAPI 스펙을 생성하고 `/swagger-ui` 를 단일 jar 에 임베드 — 문서가 코드와 어긋나지 않음 |
 | 🧙 Setup 마법사 | 브라우저에서 옵션을 고르면 부착용 JVM 옵션 한 줄을 만들어 줌 |
-| 📕 단일 jar 배포 | agent + collector + storage + UI 가 하나의 jar |
+| 📕 단일 jar 배포 | agent + collector + storage + UI 가 하나의 jar — 화면 글꼴도 jar 안에 있어 바깥 글꼴 서버에 접속하지 않음 |
 | 🧩 표준 호환 | OpenTelemetry 호환 span 모델 · 계측된 요청 흐름의 trace/span ID 는 W3C Trace Context 형식(32/16자리 16진수) (`traceparent` 헤더 전파는 향후 예정 — 아래 [로드맵](#향후-예정--roadmap)) |
 
 - **백엔드 | Backend**: Java 21 (21~27 호환) · Spring Boot 4.1 · SQLite + Flyway
@@ -93,6 +96,8 @@ what value actually hit the database.* It has been dogfooded against a live prod
 **Trace Detail** — 노드 그래프(mind-map) + payload inspector(마스킹 적용) + 에러 시 stack trace
 
 ![Detail](./screenshot/detail.png)
+
+> 위 대시보드 · Trace 상세 스크린샷은 지금 화면과 색 · 배치가 다릅니다(요약 숫자 · 「끊긴 요청」 칸 · 3칸 패널이 아직 안 보입니다). | The dashboard and trace detail screenshots above predate the current look.
 
 ---
 
@@ -320,6 +325,8 @@ curl -H "Authorization: Bearer $APILENS_TOKEN" http://localhost:8765/v1/traces
 - **차트 점 조회는 서버 전체에서 한 번에 하나만 돕니다** — 큰 창 조회가 수집기의 데이터 받기를 밀어내지 않게 하려는 것입니다. 그래서 24시간·7일 같은 긴 창을 여러 탭에서 함께 보면 범례 줄에 「서버가 바빠 …」가 자주 보일 수 있고, 그동안 차트는 직전 점을 그대로 보여 줍니다. Live 를 켠 24시간·7일 창의 차트 점은 **30초마다** 다시 받으므로 오른쪽 끝 시간 칸이 그만큼 늦게 채워집니다(아래 목록은 5초마다). 보관 기간을 30일처럼 길게 두어 데이터가 많은 설치에서는 7일 창 조회 한 번이 1초를 넘을 수 있고, 밤 정리(기본 04:00)와 겹치면 그 조회 시간만큼 데이터 받기가 늦어질 수 있습니다 — 수집기 로그에 `trace points slow:` 줄이 날마다 보이면 이 경우입니다
 - **수집기가 멈춰 있는 동안에는 그 사실을 스스로 알릴 수 없습니다** — 수집이 한동안 끊겼다가 다시 들어오면 그 구간(직전에 마지막으로 받은 시각과 그 사이 공백)을 수집기 로그에 `ingest resumed:` 한 줄로 남깁니다. 다만 이것은 **나중에 되짚기 위한 기록이지 무슨 일이 나면 알려 주는 장치가 아닙니다.** 수집기 프로세스가 아예 없던 구간은 **다시 켜진 뒤에야** 드러납니다 — 그 표시를 만들어 주는 것이 바로 그 프로그램이기 때문입니다. 공백이 10분 미만이거나 처음 등록된 서비스면 줄이 안 남는 것도 정상입니다. **수집기가 계속 떠 있는지는 바깥에서 지켜보세요** (프로세스 관리자·헬스 체크 등)
 - **JDK 27 에서 띄운 앱에서는 agent 가 요청 구간을 남기지 않을 수 있습니다** — JDK 27 에서 띄운 시험용 앱에서 agent 가 요청 구간을 남기지 않았습니다(0.11.0 도 같음 · 원인 확인 전). JDK 21 에서는 남습니다 — 22~26 은 이번에 확인하지 않았습니다
+- **화면 개편이 아직 일부입니다** — 대시보드와 Trace 상세만 새 배치이고, 나머지 화면(Setup · 서비스 · 설정 등)은 색 · 글꼴 · 위 띠만 바뀌었습니다. 창 높이가 약 445px 보다 낮으면 Trace 상세 아래 패널이 창 밖으로 잘릴 수 있고(계산값), 창 폭 1280~1439px 에서는 대시보드 위 띠가 두 줄로 보입니다. Live 를 켠 채 「끊긴 요청」 칸 조회만 실패한 순간에 [차트 일시 정지] 를 누르면 정지 동안 실패 표시 대신 직전 목록이 보이고, Live 를 끈 채 시간 창을 넘길 때 차트 점 조회만 실패하면 요약 숫자와 「끊긴 요청」 칸 목록이 서로 다른 창의 값을 보일 수 있습니다
+- **jar 에 쓰지 않는 글꼴 파일이 함께 들어 있습니다** — 화면은 woff2 만 쓰지만 옛 형식(woff) 파일도 함께 담겨 jar 가 그만큼(약 4MB) 큽니다
 - **수집기를 x86-64(AVX-512) 서버에서 띄울 때는 고침판 JDK 를 쓰세요** — Java4Shell(CVE-2026-114938)이 고쳐지지 않은 JDK 에서는 요청의 `cursor` 값이 JDK Base64 디코더로 바로 들어갑니다. 고침판은 Oracle 공지에 적힌 판입니다. arm64 서버는 해당하지 않습니다 / On x86-64 (AVX-512) hosts, run the collector on a patched JDK (the fixed version in Oracle's advisory or later); arm64 hosts are not affected.
 
 ---
@@ -328,6 +335,7 @@ curl -H "Authorization: Bearer $APILENS_TOKEN" http://localhost:8765/v1/traces
 
 순서와 범위는 바뀔 수 있습니다. 이미 나온 기능은 위 [주요 기능](#주요-기능--features) 표에 있고, 무엇이 언제 들어왔는지는 [CHANGELOG](./CHANGELOG.md) 를 보세요. Subject to change.
 
+- **나머지 화면 개편** — Setup · 서비스 · 설정 등 나머지 화면의 배치를 대시보드 · Trace 상세와 같은 모양으로
 - **멀티 서비스 분산 추적 (MSA)** — `traceparent` 전파 기반 cross-service trace 연결. 단일 서비스 추적 한계 해소
 - **화면 성능** — 점이 많은 범위에서도 차트가 부드럽게 흐르도록 개선 (v0.9+ 차트는 최근 500건에 묶이지 않고 고른 범위 전체를 대표 점으로 그립니다 — 흐름의 부드러움은 아직 재지 않았습니다)
 - **인증 보강** — TLS 종단·ingest 토큰·세션 기반 인증
@@ -353,6 +361,8 @@ curl -H "Authorization: Bearer $APILENS_TOKEN" http://localhost:8765/v1/traces
 
 [Apache License 2.0](./LICENSE). 무료 오픈소스입니다 (donation only).
 Free and open source under the Apache 2.0 License.
+
+화면 글꼴 IBM Plex Sans KR · IBM Plex Mono 는 SIL Open Font License 1.1 입니다 — 고지: [`apilens-ui/public/licenses/`](./apilens-ui/public/licenses/) (jar 안 `static/licenses/`). | The bundled IBM Plex fonts are under the SIL Open Font License 1.1.
 
 ---
 
