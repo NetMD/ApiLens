@@ -48,6 +48,7 @@ export async function listTraces(
  *
  * 칸 크기는 서버가 창 길이로 고른다(화면은 칸 크기를 보내지 않는다). 서버가 바쁘면 503 — 부르는 쪽이
  * 오류 화면으로 바꾸지 않고 잠시 뒤 다시 부른다(본문 글은 화면에 안 보임 · UC-R28-17).
+ * [R34 · FT-R34-8] 응답의 새 선택 칸 `slowCount` 는 본문 그대로 넘긴다(옛 서버 = 칸 없음 · 모름은 부르는 쪽이 가른다).
  */
 export async function listTracePoints(
   params: TracePointsParams,

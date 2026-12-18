@@ -145,15 +145,20 @@ const BOOM: Reply = { status: 500, body: { error: 'boom' } };
 interface ApiLog {
   pointsCalls: Call[];
   listCalls: Call[];
+  /** [R34 · 정정 CRX-R34-6] 끊긴 요청 칸 조회(`status=ERROR` + `limit=4`) — 목록 호출 · 답 차례와 따로 센다. */
+  brokenCalls: Call[];
 }
 
 /** 두 조회는 각자 replies 를 차례로(마지막 것은 반복) 돌려준다 — 경로 정확 일치로 가른다. */
-function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[] }): ApiLog {
-  const log: ApiLog = { pointsCalls: [], listCalls: [] };
+function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[]; broken?: Reply[] }): ApiLog {
+  const log: ApiLog = { pointsCalls: [], listCalls: [], brokenCalls: [] };
   const points = opts.points ?? [pointsOk([])];
   const list = opts.list ?? [listOk([])];
+  // 칸 기본 응답 = 빈 목록 — 칸이 목록과 같은 이름을 그리지 않아 기존 단언이 그대로 선다(CRX-R34-6).
+  const broken = opts.broken ?? [listOk([])];
   let pi = 0;
   let li = 0;
+  let bi = 0;
   const reply = (r: Reply): Promise<Response> => {
     const res = jsonResponse(r.body, r.status);
     if (r.delayMs === undefined) return Promise.resolve(res);
@@ -180,6 +185,12 @@ function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[] }): 
       log.pointsCalls.push(call());
       const r = points[Math.min(pi, points.length - 1)]!;
       pi += 1;
+      return reply(r);
+    }
+    if (u.pathname === '/v1/traces' && u.searchParams.get('status') === 'ERROR' && u.searchParams.get('limit') === '4') {
+      log.brokenCalls.push(call());
+      const r = broken[Math.min(bi, broken.length - 1)]!;
+      bi += 1;
       return reply(r);
     }
     if (u.pathname === '/v1/traces') {
@@ -1266,5 +1277,140 @@ describe('Dashboard — 경계 시험(가짜 시계만)', () => {
     expect(nw.kind === 'fixed' && nw.since === first.until).toBe(true);
     expect(legendNotice().textContent).toBe(UC01('1', '1'));
     expect(announcement()).toHaveTextContent('차트 점을 다시 받았어요');
+  });
+});
+
+// [R34 · DT-R34-4 · DT-R34-5 · AC-R34-02-10~18 · 02-25 · HV-R34-2 · FC-R34-6~9] 끊긴 요청 칸 — 문지기 · 세대 · 초점.
+describe('Dashboard — 끊긴 요청 칸', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    chartSpy.mockClear();
+    // 사유: 응답 · 렌더를 waitFor · findBy 로 기다린다 — 경계 시험이 아니다.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const brokenSlot = (): HTMLElement => screen.getByTestId('broken-slot');
+  const withError = (): Reply => pointsOk([pt('ok', SEC, 12), pt('e1', SEC + 1_000, 40, 'ERROR')]);
+
+  it('sendsNoBrokenRequestWhileTheDrawnConditionHasNoErrors', async () => {
+    const log = mockApi({ points: [pointsOk([pt('ok', SEC, 12)])], list: [listOk([trace('ok', SEC, 12)])] });
+    renderDashboard('service=svc&range=1m');
+    await within(brokenSlot()).findByText('이 범위에는 끊긴 요청이 없어요.');
+    await tick(1_000);
+    expect(log.brokenCalls).toHaveLength(0);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('지금 끊긴 요청이 없어요');
+  });
+
+  it('sendsTheBrokenRequestWithTheListFiltersAndLinksRowsLikeTheList', async () => {
+    const log = mockApi({
+      points: [withError()],
+      list: [listOk([trace('e1', SEC + 1_000, 40, 'ERROR')])],
+      broken: [listOk([trace('e1', SEC + 1_000, 40, 'ERROR')])],
+    });
+    renderDashboard('service=svc&range=1m&q=GET');
+    const row = await within(brokenSlot()).findByRole('link');
+    const call = log.brokenCalls[0]!;
+    expect(call).toMatchObject({ status: 'ERROR', limit: 4, q: 'GET' });
+    expect(Number.isFinite(call.since) && call.until > call.since).toBe(true);
+    // HV-R34-2 — 칸 행 링크 주소 = 목록 행 링크 주소.
+    const listRow = within(listSlot()).getByRole('link');
+    expect(row.getAttribute('href')).toBe(listRow.getAttribute('href'));
+    expect(within(brokenSlot()).getByText('최근 1건')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('지금 1건이 끊겼어요');
+  });
+
+  it('masksTheCardAndSendsNothingForTheOkFilter', async () => {
+    const log = mockApi({ points: [withError()] });
+    renderDashboard('service=svc&range=1m&status=OK');
+    await within(brokenSlot()).findByText('상태 필터가 OK 라서 끊긴 요청을 숨겼어요.');
+    await tick(1_000);
+    expect(log.brokenCalls).toHaveLength(0);
+    expect(screen.getByText('필터로 숨김')).toBeInTheDocument();
+  });
+
+  it('stopsTheBrokenRequestWhileTheChartIsPausedAndQueriesOnResume', async () => {
+    const log = mockApi({ points: [withError()], list: [listOk([trace('ok', SEC, 12)])] });
+    renderDashboard('service=svc&live=true&range=1m');
+    await screen.findByTestId('mock-chart');
+    await waitFor(() => expect(log.brokenCalls.length).toBeGreaterThanOrEqual(1));
+    fireEvent.click(pauseButton());
+    const paused = log.brokenCalls.length;
+    await tick(11_000);
+    expect(log.brokenCalls).toHaveLength(paused);
+    fireEvent.click(pauseButton());
+    await waitFor(() => expect(log.brokenCalls.length).toBeGreaterThan(paused));
+  });
+
+  it('stopsAllThreeQueriesWhenTheBrokenRequestReturns401', async () => {
+    const log = mockApi({ points: [withError()], broken: [UNAUTHORIZED] });
+    renderDashboard('service=svc&live=true&range=1m');
+    await waitFor(() => expect(within(chartSlot()).getByText('토큰이 필요해요')).toBeInTheDocument());
+    const counts = [log.pointsCalls.length, log.listCalls.length, log.brokenCalls.length];
+    await tick(11_000);
+    expect([log.pointsCalls.length, log.listCalls.length, log.brokenCalls.length]).toEqual(counts);
+    expect(log.brokenCalls).toHaveLength(1); // 401 은 재시도 0
+  });
+
+  it('drawsNoStaleBrokenRowsAfterTheConditionChanges', async () => {
+    mockApi({
+      points: [withError()],
+      broken: [
+        listOk([trace('old', SEC, 40, 'ERROR')], 3_000),
+        listOk([trace('new', SEC, 40, 'ERROR')]),
+      ],
+    });
+    renderDashboard('service=svc&range=1m');
+    await waitFor(() => expect(within(brokenSlot()).getByRole('status', { name: 'Loading' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '5 min' }));
+    await within(brokenSlot()).findByText('GET /new');
+    await tick(4_000); // 옛 조건의 늦은 응답이 도착한 뒤에도
+    expect(within(brokenSlot()).queryByText('GET /old')).not.toBeInTheDocument();
+    expect(within(brokenSlot()).getByText('GET /new')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['회복 → 칸 틀', [BOOM, BOOM, listOk([trace('e1', SEC, 40, 'ERROR')])], 'slot'],
+    ['다시 실패 → 새 Retry', [BOOM], 'retry'],
+  ] as const)('movesFocusAfterTheBrokenRetry — %s', async (_label, broken, target) => {
+    mockApi({ points: [withError()], broken: [...broken] });
+    renderDashboard('service=svc&range=1m');
+    await tick(1_500);
+    const retry = await within(brokenSlot()).findByRole('button', { name: 'Retry' });
+    retry.focus();
+    fireEvent.click(retry);
+    if (target === 'slot') {
+      await within(brokenSlot()).findByText('GET /e1');
+      await waitFor(() => expect(document.activeElement).toBe(brokenSlot()));
+    } else {
+      await tick(1_500);
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(brokenSlot()).getByRole('button', { name: 'Retry' })),
+      );
+    }
+  });
+
+  it('keepsTheFocusedBrokenRowAcrossALiveOffPageAdvance', async () => {
+    const log = mockApi({ points: [withError()], broken: [listOk([trace('e1', SEC, 40, 'ERROR')])] });
+    renderDashboard('service=svc&range=1m');
+    const row = await within(brokenSlot()).findByRole('link');
+    row.focus();
+    await tick(60_000 + PAGE_SETTLE_MS + 500);
+    await waitFor(() => expect(log.brokenCalls.length).toBeGreaterThanOrEqual(2)); // 전제: 넘김으로 다시 부름
+    expect(document.activeElement).toBe(row);
+  });
+
+  it('movesFocusFromAFocusedBrokenRowToTheChartSlotOn401', async () => {
+    mockApi({ points: [withError(), UNAUTHORIZED], broken: [listOk([trace('e1', SEC, 40, 'ERROR')])] });
+    renderDashboard('service=svc&live=true&range=1m');
+    const row = await within(brokenSlot()).findByRole('link');
+    row.focus();
+    await tick(5_500);
+    await waitFor(() => expect(within(chartSlot()).getByText('토큰이 필요해요')).toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement).toBe(chartSlot()));
   });
 });

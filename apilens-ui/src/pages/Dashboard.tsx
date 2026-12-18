@@ -8,6 +8,9 @@
 // 필터는 두 조회의 쿼리 파라미터로 적용 → 산점도와 TraceList 가 동시 필터됨 (의도된
 // 동작 — "에러만 보기" 시 산점도도 에러만, UX §3.5).
 //   [R28/AC-28-03-1] 검색어 q 가 이제 실제로 서버에 실린다(그전엔 주소 함수가 빠뜨려 걸리지 않았다).
+// [R34 · FR-R34-09~11 · 설계 §5 · 정정 screen:DVS-R34-1~5 · 10 · 11] 노선도 1차 — 요약 줄(제목 + 세 칸) · 차트 옆 끊긴 요청 칸
+//   (셋째 조회 `['traces','broken',…]` · 문지기 = 지금 조건의 마지막 성공 대표 점 오류 수). 틀 = ⓪ 요약 → ①② 차트 · 범례 +
+//   ⑤ 칸 → ③ 필터 → ④ 목록. 사용자 비협상 CLAUDE.md 「UI 디자인 철학」 수평 시간 흐름 · 노드 그래프 그대로(이 화면은 차트만).
 import type { ReactNode } from 'react';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,6 +21,8 @@ import { TraceFilterBar } from '../components/TraceFilterBar';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorState } from '../components/ErrorState';
 import { LoadingSkeleton } from '../components/LoadingSkeleton';
+import { DashboardSummary } from '../components/DashboardSummary';
+import { BrokenRequestsCard } from '../components/BrokenRequestsCard';
 import { useDashboardState } from '../hooks/useDashboardState';
 import { useMaintenanceStatus } from '../hooks/useMaintenanceStatus';
 import { listServices, listTracePoints, listTraces } from '../api/traces';
@@ -41,6 +46,13 @@ import {
   yUpperBound,
 } from '../lib/chartSample';
 import type { ChartSlotStateId } from '../lib/chartSample';
+import {
+  BROKEN_ROWS_MAX,
+  brokenBodyKind,
+  isBrokenMasked,
+  isSlowKnown,
+  isSummaryKnown,
+} from '../lib/dashboardSummary';
 import type { TracePointsResponse, TracesResponse } from '../types/api';
 import type { ChartWindow } from '../components/LatencyScatter';
 
@@ -122,9 +134,11 @@ export function Dashboard(): ReactNode {
   // [Phase Y · R28] AC-28-02-4/DD-28-16 — 두 응답(대표 점 · 목록)을 함께 얼린다. 사용자 명시 결정(2026-09-27
   //   [차트 일시 정지] 이름·얼림·해제 그대로). CLAUDE.md 「UI 디자인 철학」 수평 시간 흐름 그대로.
   const [chartPaused, setChartPaused] = useState(false);
+  // [R34 · DD-R34-10 · LF-R34-2] 칸 몫(broken)을 더한다 — 누른 순간 칸이 그리던 지금 조건의 응답 · 없으면 null.
   const [frozen, setFrozen] = useState<{
     points: Received<DashboardPointsData>;
     list: Received<DashboardListData>;
+    broken: Received<DashboardListData> | null;
   } | null>(null);
   const viewKey = JSON.stringify([service, range, live, status, q]);
   // [R28/L-15 · DD-28-32] 지금 조건(viewKey)의 마지막 성공 대표 점 응답(자리표시 아님) — Live OFF 한 칸 넘김 ·
@@ -167,17 +181,23 @@ export function Dashboard(): ReactNode {
   const keyParams = { service, range, live, status, q, pinned: live ? null : pinnedUntil };
   const pointsKey = ['traces', 'points', keyParams] as const;
   const listKey = ['traces', 'list', keyParams] as const;
+  // [R34 · DD-R34-9 · LF-R34-1] 칸 조회 키 — ['traces', …] 접두라 정리 뒤 무효화가 함께 걸린다.
+  const brokenKey = ['traces', 'broken', keyParams] as const;
 
   // [R28/DD-28-15 · CR-28-32] blocked = 401 — 두 조회 중 하나라도 401 이면 **같은 렌더에서** 둘 다 멈춘다(효과 지연 0).
   //   두 조회의 오류를 훅을 부르기 **전에** 캐시에서 읽는다 — `enabled` 와 폴링 식이 같은 렌더의 값을 쓰게(값은 두 조회
   //   결과의 오류와 같다 · 훅 순서상 결과는 아직 없다).
   const pointsCachedError = queryClient.getQueryState(pointsKey)?.error ?? null;
   const listCachedError = queryClient.getQueryState(listKey)?.error ?? null;
+  // [R34 · DD-R34-11] 막힘 입력을 세 조회로 넓힌다 — 칸 조회의 401 도 같은 렌더에서 세 조회를 멈춘다.
+  const brokenCachedError = queryClient.getQueryState(brokenKey)?.error ?? null;
   const seen401: unknown = is401(pointsCachedError)
     ? pointsCachedError
     : is401(listCachedError)
       ? listCachedError
-      : null;
+      : is401(brokenCachedError)
+        ? brokenCachedError
+        : null;
   const blocked = auth401 || seen401 !== null;
 
   // [R27/RP-08] 두 조회 모두 보내는 순간 자기 조회 창을 정하고 응답에 싣는다(anchorAt·queryUntil 이 늘 유한수).
@@ -254,6 +274,34 @@ export function Dashboard(): ReactNode {
     placeholderData: keepPreviousData,
   });
 
+  // [R34 · DD-R34-1~3 · DD-R34-8 · DD-R34-9 · 정정 screen:DVS-R34-1 · 4] 끊긴 요청 칸 조회 — 정본 = 설계 §5.3 + 자리표시 한 줄.
+  //   문지기(gateCount)는 막는 장치가 아니라 아끼는 장치다 — 값은 대표 점 주기만큼 늦다(DD-R34-2 · 첫 오류가 칸에 보이기까지
+  //   최대 = 대표 점 주기 + 두 응답 시간). 오류 0 인 평소 = 조회 0 · OK 필터 · 차트 일시 정지 · 401 · 서비스 없음 = 0.
+  //   자리표시 데이터를 쓴다(DD-R34-9 뒤집음) — 옛 조건의 행은 꼬리표(requestKey !== viewKey → 뼈대)가 거른다.
+  const gateCount = lastPointsOk?.data.errorCount ?? 0;
+  const brokenQueryEnabled =
+    service !== null && !blocked && !chartPaused && status !== 'OK' && gateCount > 0;
+  const brokenQuery = useQuery({
+    queryKey: brokenKey,
+    queryFn: async ({ signal }): Promise<DashboardListData> => {
+      if (service === null) throw new Error('service is required');
+      const w = sendWindow();
+      const res = await listTraces(
+        { service, since: w.since, until: w.until, status: 'ERROR', ...(q.trim() !== '' ? { q } : {}), limit: BROKEN_ROWS_MAX },
+        signal,
+      );
+      return { ...res, ...requestTag(w) };
+    },
+    enabled: brokenQueryEnabled,
+    placeholderData: keepPreviousData,
+    staleTime: 2_000,
+    retry: (failureCount, err) => !is401(err) && failureCount < 1,
+    refetchOnWindowFocus: false,
+    // 대표 점과 같은 주기(목록의 5초가 아님 · DD-R34-2) · 401 · 수신 일시정지면 폴링 0(목록과 같은 식 · DD-R34-11).
+    refetchInterval: live && !blocked && !paused ? pointsPollMs(range) : false,
+    refetchIntervalInBackground: false,
+  });
+
   // [Phase Y · R28] AC-28-04-4/I-09 — Live OFF 한 칸 넘김: 다음 칸이 다 차고 여유(PAGE_SETTLE_MS)까지 지나면 고정 시각을
   //   한 칸 옮긴다(두 조회가 함께 넘어간다). 사용자 명시 결정(2026-09-27 「선택한 시간마다 한 칸씩 넘김」 · 3초 · 0.5초).
   //   CLAUDE.md 「UI 디자인 철학」 수평 시간 흐름. 401 이면 넘기지 않는다(자동 재조회 0 · AC-05-1). 수신 일시정지와는
@@ -274,12 +322,14 @@ export function Dashboard(): ReactNode {
       ? pointsQuery.error
       : is401(listQuery.error)
         ? listQuery.error
-        : null;
+        : is401(brokenQuery.error) // [R34 · DD-R34-11] 칸 조회의 401 도 같은 길
+          ? brokenQuery.error
+          : null;
     if (err === null) return;
     setAuth401(true);
     setAuthError((prev: unknown) => prev ?? err);
     if (live) setLive(false);
-  }, [pointsQuery.error, listQuery.error, live, setLive]);
+  }, [pointsQuery.error, listQuery.error, brokenQuery.error, live, setLive]);
 
   // [R28/DD-28-13 보강] 바쁨(503) 뒤 다시 부르는 동안 react-query 는 데이터가 없는 질의의 오류를 비운다(fetch 시작 때
   //   status = pending · error = null) — 그 사이에도 같은 조회 키의 바쁨으로 읽어 차트 자리 · 안내 문구 · 숨은 알림이
@@ -376,6 +426,30 @@ export function Dashboard(): ReactNode {
         };
   const scatterShown = SCATTER_STATES.has(slot.state) && drawn !== undefined && drawn.totalCount > 0;
 
+  // [R34 · 설계 §5.2 · 정정 screen:DVS-R34-3 · 5] 요약 · 칸 몸 파생 값 — 판정은 lib/dashboardSummary 한 곳.
+  //   일시 정지 중 칸은 얼린 입력(frozen.broken)으로 다시 판정하고 조회 오류는 보지 않는다(부록 A5.3).
+  //   ★얼린 칸 응답이 null 인데 얼린 대표 점 errorCount > 0 이면 정지 내내 뼈대 — 받아들임(해제하면 곧 조회 · 막지 않음 ·
+  //   틀리는 방향 = 빈 칸이 아니라 뼈대 · 정정 screen:DVS-R34-18).
+  const summaryKnown = isSummaryKnown(blocked, slot.state, drawn, viewKey);
+  const slowKnown = isSlowKnown(summaryKnown, drawn);
+  const brokenMasked = isBrokenMasked(status);
+  const pausedFrozen = chartPaused && frozen !== null;
+  const brokenShown: DashboardListData | undefined = pausedFrozen
+    ? (frozen.broken?.data ?? undefined)
+    : brokenQuery.data;
+  const brokenKind = brokenBodyKind({
+    blocked,
+    chartState: slot.state,
+    brokenMasked,
+    summaryKnown,
+    drawnErrorCount: summaryKnown && drawn !== undefined ? drawn.errorCount : null,
+    brokenError: !pausedFrozen && brokenQuery.isError,
+    broken: brokenShown,
+    viewKey,
+  });
+  const brokenRows = brokenKind === 'rows' && brokenShown !== undefined ? brokenShown.traces.slice(0, BROKEN_ROWS_MAX) : [];
+  const brokenRowIds = brokenRows.map((t) => t.traceId).join(',');
+
   // [R28/UXD-22 · L-08 · L-09] 숨은 알림 — 직전 차트 자리 상태와 알림 글을 상태로 든다(렌더 중 비교 갱신 꼴 ·
   //   렌더 중 ref 쓰기 0 — StrictMode 의 두 번째 렌더가 「안 바뀜」으로 보아 글을 비우는 일을 막는다).
   //   상태가 바뀐 렌더에서만 규칙(UC-R28-19~22)으로 글을 정한다 — 같은 상태가 이어지는 동안 글 그대로.
@@ -394,6 +468,10 @@ export function Dashboard(): ReactNode {
   // [L-12 · L-13] 「Retry 누름」 표시 — 사건 처리기에서만 쓴다(S-132 수단 재량).
   const chartRetryPressed = useRef(false);
   const listRetryPressed = useRef(false);
+  // [R34 · FC-R34-6~9 · LF-R34-3 · 4 · 정정 screen:DVS-R34-2] 끊긴 요청 칸 — 틀 · 「칸 안 초점」 표시 · 「Retry 누름」 표시.
+  const brokenSlotRef = useRef<HTMLElement | null>(null);
+  const brokenFocusInside = useRef(false);
+  const brokenRetryPressed = useRef(false);
 
   // UF-R28-02 — 차트 자리 [Retry] 뒤: 회복(오류 → 응답)이면 차트 자리 래퍼로 · 다시 실패면 새 [Retry] 단추로.
   useEffect(() => {
@@ -426,6 +504,35 @@ export function Dashboard(): ReactNode {
     }
   }, [blocked]);
 
+  // FC-R34-6 · 7 — 칸 [Retry] 뒤: 회복이면 칸 틀로 · 다시 실패면 칸 틀 안 첫 단추(없으면 틀)로. 사용자가 밖으로 옮겼으면 안 함.
+  //   (정정 표 3 정본 코드 · ErrorState 단추는 401 갈래와 Retry 갈래가 배타라 틀 안 단추는 한 번에 하나뿐)
+  useEffect(() => {
+    if (!brokenRetryPressed.current || brokenQuery.isFetching) return;
+    brokenRetryPressed.current = false;
+    if (!brokenFocusInside.current) return; // 사용자가 밖으로 옮김
+    const slotEl = brokenSlotRef.current;
+    if (brokenQuery.isError) (slotEl?.querySelector<HTMLButtonElement>('button') ?? slotEl)?.focus();
+    else slotEl?.focus();
+  }, [brokenQuery.isFetching, brokenQuery.isError]);
+
+  // FC-R34-8 — 초점이 있던 칸 행이 다음 응답에서 사라지면(초점이 body 로 떨어짐) 칸 틀로. 401 이면 아래 효과만(정정 screen:DVS-R34-10).
+  useEffect(() => {
+    if (blocked) return;
+    if (brokenFocusInside.current && document.activeElement === document.body) brokenSlotRef.current?.focus();
+  }, [brokenRowIds, blocked]);
+
+  // FC-R34-9 — 401 로 칸 몸이 비고 초점이 칸 안이었으면 차트 자리 래퍼(401 상자)로. FC-R34-5(목록 자리) 효과는 안 건드린다.
+  useEffect(() => {
+    if (blocked && brokenFocusInside.current) {
+      brokenFocusInside.current = false;
+      chartSlotRef.current?.focus();
+    }
+  }, [blocked]);
+
+  const retryBroken = (): void => {
+    brokenRetryPressed.current = true;
+    void brokenQuery.refetch();
+  };
   const retryBoth = (): void => {
     chartRetryPressed.current = true;
     void pointsQuery.refetch();
@@ -528,13 +635,41 @@ export function Dashboard(): ReactNode {
 
     // 3) [R28/UXD-19] 고정 틀 — 서비스를 고른 뒤에는 한 가지 모양만: ① 차트 자리 → ② 범례 줄 → ③ 필터 바 → ④ 목록 자리.
     //    필터 바는 TraceList 카드 바로 위 독립 행 (AC-C1-2 "TraceList 상단" 준수).
+    // [R34 · UXD-R34-5 · 부록 A4.6] ⓪ 요약 줄 → ①② 차트 · 범례(왼쪽) + ⑤ 끊긴 요청 칸(오른쪽 · 1280px 미만은 아래) → ③ → ④.
+    //   chart-slot · list-slot 의 요소 · 클래스 · 형제 순번(차트 묶음 → 필터 → 목록)은 그대로다 — 칸은 차트 묶음 격자 안
+    //   오른쪽 칸에 두고(DOM 차례 = 차트 · 범례 · 칸), 요약 줄은 고정 틀 밖 위에 둔다. 필터 바는 한 자리에서만 그린다.
     return (
+      <>
+        <DashboardSummary
+          blocked={blocked}
+          summaryKnown={summaryKnown}
+          slowKnown={slowKnown}
+          brokenMasked={brokenMasked}
+          chartState={slot.state}
+          totalCount={drawn?.totalCount ?? null}
+          errorCount={drawn?.errorCount ?? null}
+          slowCount={drawn?.slowCount ?? null}
+        />
       <div className="space-y-4">
-        <div className="space-y-1.5">
-          <div ref={chartSlotRef} tabIndex={-1} data-testid="chart-slot" className={CHART_SLOT_CLASS}>
+        <div className="grid gap-y-1.5 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-x-4">
+          <div ref={chartSlotRef} tabIndex={-1} data-testid="chart-slot" className={`min-w-0 ${CHART_SLOT_CLASS}`}>
             {renderChartSlot()}
           </div>
-          <ScatterLegend dotsShown={scatterShown} notice={notice} announcement={announcement} />
+          <div className="min-w-0">
+            <ScatterLegend dotsShown={scatterShown} notice={notice} announcement={announcement} />
+          </div>
+          <div className="mt-2.5 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:mt-0">
+            <BrokenRequestsCard
+              kind={brokenKind}
+              rows={brokenRows}
+              error={brokenQuery.error}
+              onRetry={retryBroken}
+              slotRef={brokenSlotRef}
+              onFocusInside={(inside) => {
+                brokenFocusInside.current = inside;
+              }}
+            />
+          </div>
         </div>
         {filterBar}
         <div
@@ -555,6 +690,7 @@ export function Dashboard(): ReactNode {
           {renderListSlot()}
         </div>
       </div>
+      </>
     );
   };
 
@@ -580,9 +716,14 @@ export function Dashboard(): ReactNode {
             ) {
               return;
             }
+            // [R34 · DD-R34-10] 칸 응답은 누름 무시 조건에 넣지 않는다 — 지금 조건의 것이면 담고 아니면 null.
             setFrozen({
               points: { data: drawn, updatedAt: drawnUpdatedAt },
               list: { data: listQuery.data, updatedAt: listQuery.dataUpdatedAt },
+              broken:
+                brokenQuery.data !== undefined && brokenQuery.data.requestKey === viewKey
+                  ? { data: brokenQuery.data, updatedAt: brokenQuery.dataUpdatedAt }
+                  : null,
             });
             setChartPaused(true);
           } else {
@@ -593,10 +734,10 @@ export function Dashboard(): ReactNode {
         }}
       />
       <main className="flex-1 overflow-auto px-6 py-4">
-        <div className="mx-auto max-w-6xl">
+        <div className="mx-auto max-w-[1376px]">
           {/* [Phase R15] AC-B5-2/T-09 — 일시정지로 Live 폴링이 멈춘 사유 안내(텍스트만, 컨트롤 disabled 아님). 사용자 명시 비협상 결정(D05/D06). CLAUDE.md '아키텍처 핵심 원칙'. */}
           {paused && (
-            <p role="status" className="mb-3 text-center text-xs text-amber-700">
+            <p role="status" className="mb-3 text-center text-xs text-status-slow-strong">
               수신 일시정지 중이라 실시간 갱신을 멈췄어요.
             </p>
           )}

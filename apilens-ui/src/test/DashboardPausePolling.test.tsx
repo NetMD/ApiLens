@@ -28,23 +28,31 @@ interface FetchLog {
   pointsCalls: number;
   /** 목록 조회(`/v1/traces`) 호출 수. */
   listCalls: number;
+  /** [R34] 끊긴 요청 칸 조회(`status=ERROR` + `limit=4`) — 목록과 따로 센다. */
+  brokenCalls: number;
 }
 
 // status / services / 두 조회 fetch mock. paused 분기. 조회별 호출 횟수를 따로 센다(경로 정확 일치).
-function mockApi(paused: boolean): FetchLog {
-  const log: FetchLog = { pointsCalls: 0, listCalls: 0 };
+function mockApi(paused: boolean, errorCount = 0): FetchLog {
+  const log: FetchLog = { pointsCalls: 0, listCalls: 0, brokenCalls: 0 };
   vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    const path = new URL(url, 'http://localhost').pathname;
+    const u = new URL(url, 'http://localhost');
+    const path = u.pathname;
     if (path === '/v1/maintenance/status') {
       return Promise.resolve(jsonResponse({ paused, pausedAt: paused ? 1_730_000_000_000 : null, sqliteBusyEncountered: 0, sqliteBusyDropped: 0, traceSummaryDeferred: 0, dbSizeBytes: 1_442_205_696, freePageBytes: 179_621_888, optimizeAdvised: false }));
     }
     if (path === '/v1/trace-points') {
       log.pointsCalls += 1;
       return Promise.resolve(
-        jsonResponse({ bucketMs: 1_000, totalCount: 0, errorCount: 0, errorsReduced: false, points: [], buckets: [] }),
+        // [R34] 대표 점 응답에 새 칸 slowCount 를 싣는다(서버 새 판 모양) · errorCount 는 문지기 입력.
+        jsonResponse({ bucketMs: 1_000, totalCount: errorCount, errorCount, slowCount: 0, errorsReduced: false, points: [], buckets: [] }),
       );
+    }
+    if (path === '/v1/traces' && u.searchParams.get('status') === 'ERROR' && u.searchParams.get('limit') === '4') {
+      log.brokenCalls += 1;
+      return Promise.resolve(jsonResponse({ traces: [], nextCursor: null }));
     }
     if (path === '/v1/traces') {
       log.listCalls += 1;
@@ -141,6 +149,18 @@ describe('Dashboard — 수신 일시정지 시 Live 폴링 중단', () => {
       expect(log.pointsCalls).toBe(2);
       expect(log.listCalls).toBe(2);
     });
+  });
+
+  // [R34 · DT-R34-4 · DD-R34-11 · AC-R34-02-15] 칸 조회의 멈춤 조건은 목록과 같다 — 첫 조회는 나가고 수신 일시정지 동안 폴링 0.
+  it('stopsBrokenPollingWhenPaused — 오류가 있어도 첫 1회 뒤 추가 폴링 0', async () => {
+    const log = mockApi(true, 2);
+    renderDashboard();
+    await screen.findByText('수신 일시정지 중이라 실시간 갱신을 멈췄어요.');
+    await waitFor(() => expect(log.brokenCalls).toBe(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(log.brokenCalls).toBe(1);
   });
 
   it('displaysLivePausedReasonWhenPaused — paused=true 시 Live 정지 사유 텍스트(T-09) 노출', async () => {

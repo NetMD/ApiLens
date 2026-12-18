@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import type { TracePoint } from '../types/api';
-import { STATUS_HEX } from '../lib/colors';
+import { CHART_HEX, STATUS_HEX } from '../lib/colors';
 
 const { CHART_W, CHART_H } = vi.hoisted(() => ({ CHART_W: 800, CHART_H: 300 }));
 vi.mock('recharts', async (importOriginal) => {
@@ -106,10 +106,10 @@ describe('LatencyScatter — 렌더(고정 크기 틀)', () => {
     // 전제: 눈금 글자가 실제로 그려졌다(X · Y 둘 다).
     expect(root.querySelectorAll('.xAxis .recharts-cartesian-axis-tick-value').length).toBeGreaterThanOrEqual(1);
     expect(root.querySelectorAll('.yAxis .recharts-cartesian-axis-tick-value').length).toBeGreaterThanOrEqual(1);
-    for (const t of tickTexts) expect(t.getAttribute('fill')).toBe('#78716C');
+    for (const t of tickTexts) expect(t.getAttribute('fill')).toBe(CHART_HEX.tick);
     const axisLines = Array.from(root.querySelectorAll('.recharts-cartesian-axis-line'));
     expect(axisLines.length).toBe(2); // 전제: 축 선 둘
-    for (const l of axisLines) expect(l.getAttribute('stroke')).toBe('#888780');
+    for (const l of axisLines) expect(l.getAttribute('stroke')).toBe(CHART_HEX.axis);
   });
 
   // TA-R29-22 · AC-R29-24 · 26 · CX-1(말풍선 머묾) — 점 A 위 → A 글, 맞닿은 점 B 로 곧장 → B 글(앞 점 글 0).

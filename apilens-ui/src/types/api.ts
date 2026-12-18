@@ -55,6 +55,11 @@ export interface TracePointsResponse {
   bucketMs: number;
   totalCount: number;
   errorCount: number;
+  /**
+   * [R34 · DD-R34-12 · §7.2] 오류가 아니면서 1000ms 를 넘은 trace 수(서버 long → number · 1000ms 정각은 안 셈 ·
+   * 상태 필터가 ERROR 면 0). 선택 칸 — 옛 서버 응답엔 없다 → 화면은 「1초 넘김」 칸만 모름 꼴(`isSlowKnown`).
+   */
+  slowCount?: number | null;
   /** 오류가 안전 상한을 넘어 칸마다 가장 느린 오류 하나로 줄였는가. null·칸 없음 = 모름. */
   errorsReduced?: boolean | null;
   points: TracePoint[];

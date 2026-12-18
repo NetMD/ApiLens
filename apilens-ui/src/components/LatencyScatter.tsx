@@ -6,11 +6,9 @@
 //
 // F2 LOW-1 시맨틱 토큰 정책 적용:
 //   - 점 fill 색상은 이미 STATUS_HEX (status-ok / status-error / status-slow) 사용 중.
-//   - axis stroke '#888780'은 STATUS_HEX.ok와 우연 일치 — chart 축 색상은 시맨틱 의미 아님 (중성 톤).
-//   - [R29/AC-R29-22 · UXD-R29-05] 축 눈금 글자 = stone-500 미러 · 의미색 아님(흰 바탕 4.80:1). 축 선 · 눈금 선은 위 회색 그대로.
-//   - grid stroke '#e7e5e4', 가로세로 안내선 '#d6d3d1'은 Tailwind stone-200/stone-300 미러 — 시맨틱 의미 아님.
-//   - 따라서 raw hex 직접 사용은 시맨틱 컬러 정책(NFR-05) 위반 아님.
-//   - 토큰 치환을 강제하지 않는 사유: 시맨틱 의미가 아닌 위치에 시맨틱 토큰을 넣으면 의미 혼선.
+//   - 축 선 · 눈금 글자 · 눈금 칸 선 · 가로세로 안내선은 중성색(의미색 아님) — [R34 · DD-R34-17 · 부록 A1.5] 날 hex 를
+//     이 파일에서 걷고 lib/colors.ts 의 CHART_HEX(stone 200 · 300 · 400 · 500 미러 · axis/tick/grid/guide)로 모았다.
+//   - [R29/AC-R29-22 · UXD-R29-05] 축 눈금 글자는 축 선보다 진한 회색(CHART_HEX.tick) 그대로의 뜻.
 import type { CSSProperties, ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -26,7 +24,7 @@ import {
   YAxis,
 } from 'recharts';
 import type { TracePoint } from '../types/api';
-import { STATUS_HEX, statusColorKey } from '../lib/colors';
+import { CHART_HEX, STATUS_HEX, statusColorKey } from '../lib/colors';
 import { lookupBucket } from '../lib/chartSample';
 import type { BucketCounts } from '../lib/chartSample';
 import {
@@ -325,12 +323,12 @@ export function LatencyScatter({ points: input, bucketCounts = null, window: w, 
         <ScatterChart margin={{ top: 12, right: CHART_MARGIN_RIGHT_PX, bottom: 12, left: 16 }}>
           {clockTicks !== null ? (
             <CartesianGrid
-              stroke="#e7e5e4"
+              stroke={CHART_HEX.grid}
               strokeDasharray="3 3"
               verticalCoordinatesGenerator={verticalGrid}
             />
           ) : (
-            <CartesianGrid stroke="#e7e5e4" strokeDasharray="3 3" />
+            <CartesianGrid stroke={CHART_HEX.grid} strokeDasharray="3 3" />
           )}
           <XAxis
             type="number"
@@ -344,8 +342,8 @@ export function LatencyScatter({ points: input, bucketCounts = null, window: w, 
             // [R27/UXD-02] 흐르는 범위 = 눈금 배열 + 자동 숨김 끔(interval 0). 그 밖은 기본값 그대로.
             {...(clockTicks !== null ? { ticks: clockTicks, interval: 0 } : {})}
             tickFormatter={(v: number) => (w.kind === 'fixed' ? formatPageTick(v, w.range) : formatHms(v))}
-            stroke="#888780"
-            tick={{ fill: '#78716C' }}
+            stroke={CHART_HEX.axis}
+            tick={{ fill: CHART_HEX.tick }}
             fontSize={11}
           />
           <YAxis
@@ -357,8 +355,8 @@ export function LatencyScatter({ points: input, bucketCounts = null, window: w, 
             padding={{ top: 16, bottom: 12 }}
             tickFormatter={(v: number) => `${v}ms`}
             allowDataOverflow
-            stroke="#888780"
-            tick={{ fill: '#78716C' }}
+            stroke={CHART_HEX.axis}
+            tick={{ fill: CHART_HEX.tick }}
             fontSize={11}
           />
           {/* [R29/AC-R29-26 · UXD-R29-07] 가로세로 안내선 = 가리킨 점 자리(교차점 = 그 점) — 가리킨 점이 없으면 둘 다 안 그린다.
@@ -368,12 +366,12 @@ export function LatencyScatter({ points: input, bucketCounts = null, window: w, 
               순번으로 다시 맞춰 점 요소를 통째로 새로 만든다(렌더 시험 showsTheTooltipOfThePointUnderThePointerAfterAJump). */}
           <ReferenceLine
             {...(pointedPoint !== null ? { x: pointedPoint.x } : {})}
-            stroke="#d6d3d1"
+            stroke={CHART_HEX.guide}
             className="pointer-events-none"
           />
           <ReferenceLine
             {...(pointedPoint !== null ? { y: pointedPoint.y } : {})}
-            stroke="#d6d3d1"
+            stroke={CHART_HEX.guide}
             className="pointer-events-none"
           />
           {/* [R27/UXD-04] 점 등장 애니메이션 끔 — 5초마다 점이 반짝이는 「튐」 제거. */}

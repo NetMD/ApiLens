@@ -1,9 +1,8 @@
 // ScatterLegend — Latency 산점도 바로 아래에 표시되는 범례 줄.
 //   ● OK   ● slow   ● error   (안내 문구)          click a dot to open trace   (숨은 알림)
 //
-// mockup 박제 (docs/mockups/apilens_dashboard_latency_scatter.html line 40~45) —
-// scatter 우상단 안내 + 좌측 OK/slow/error 분류. TraceGraph/Legend 와 동일한
-// inline hex style 패턴(NFR-05 미러).
+// 계보: 옛 대시보드 시안의 범례 줄(scatter 우상단 안내 + 좌측 OK/slow/error 분류)에서 왔다 — 점 색은
+// lib/colors.ts STATUS_HEX 미러(NFR-05). [R34 · 부록 A1.6] 숫자 꼴은 공통 formatCount(UC-R34-5)로 옮겼다.
 //
 // [R28/UB-R28-01 · UXD-21·22·34] 범례 줄 = 두 마디. ②-a(점 범례 · 「click a dot to open trace」)는 차트 자리에
 //   산점도가 있을 때만 보이고, ②-b(안내 문구)는 그려진 점이 지금 조건의 응답일 때 그 응답의 문구를 보인다.
@@ -11,6 +10,7 @@
 //   새 색 0 — stone 클래스만(UX 절대금지 패턴 체크 예외 = 이웃 요소와 같은 중성색).
 import type { CSSProperties, ReactNode } from 'react';
 import { STATUS_HEX } from '../lib/colors';
+import { formatCount as n } from '../lib/format';
 import type { LegendNotice } from '../lib/chartSample';
 
 interface DotProps {
@@ -42,11 +42,6 @@ interface Props {
 /** 마디 숨김 — 높이는 유지하고 읽기 도구에도 숨긴다(R27 한도 알림 꼴 그대로). */
 function hiddenUnless(shown: boolean): { style: CSSProperties; 'aria-hidden'?: true } {
   return shown ? { style: { visibility: 'visible' } } : { style: { visibility: 'hidden' }, 'aria-hidden': true };
-}
-
-/** 숫자 = 천 단위 쉼표(UC 정본 머리). */
-function n(value: number): string {
-  return value.toLocaleString();
 }
 
 /** 진한 마디 — 줄여 보낸 사실만 굵게(UXD-22 · 새 색 0). */

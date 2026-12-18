@@ -7,6 +7,7 @@ import { Link, useSearchParams } from 'react-router';
 import type { TraceSummary } from '../types/api';
 import { searchAcrossRoutes } from '../lib/routeSearch';
 import { statusColorKey } from '../lib/colors';
+import { STATUS_CHIP_CLASS, STATUS_CHIP_LABEL } from '../lib/statusChip';
 import { formatHms } from '../lib/time';
 import { shortenOperation } from '../lib/format';
 
@@ -14,17 +15,7 @@ interface Props {
   traces: ReadonlyArray<TraceSummary>;
 }
 
-const CHIP_CLASS: Record<ReturnType<typeof statusColorKey>, string> = {
-  ok:    'bg-stone-100 text-stone-500',
-  slow:  'bg-[color:var(--color-status-slow)]/10 text-[color:var(--color-status-slow)]',
-  error: 'bg-[color:var(--color-status-error)]/10 text-[color:var(--color-status-error)]',
-};
-
-const CHIP_LABEL: Record<ReturnType<typeof statusColorKey>, string> = {
-  ok:    'OK',
-  slow:  'SLOW',
-  error: 'ERR',
-};
+// [R34 · 부록 A1.6] 칩 상수는 lib/statusChip.ts 로 옮겼다 — 끊긴 요청 칸 행이 같은 칩을 쓴다.
 
 export function TraceList({ traces }: Props): ReactNode {
   const recent = traces.slice(0, 10);
@@ -49,9 +40,9 @@ export function TraceList({ traces }: Props): ReactNode {
                 className="flex items-center gap-3 px-4 py-3 hover:bg-stone-50 focus:bg-stone-50 focus:outline-none"
               >
                 <span
-                  className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${CHIP_CLASS[key]}`}
+                  className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_CHIP_CLASS[key]}`}
                 >
-                  {CHIP_LABEL[key]}
+                  {STATUS_CHIP_LABEL[key]}
                 </span>
                 <span
                   className="flex-1 truncate text-sm text-stone-900"
