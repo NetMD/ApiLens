@@ -395,7 +395,7 @@ class TracePointsQueryTest {
         long since = T0;
         long until = T0 + ONE_MINUTE;
         insertOp("m-ok", SVC, T0 + 100, 50, false, "GET /orders/{id}");
-        insertOp("n-ok-slow", SVC, T0 + 200, 900, false, "GET /payments");          // 같은 칸 · 더 느림 · 검색어 안 맞음
+        insertOp("n-ok-slow", SVC, T0 + 200, 1_500, false, "GET /payments");        // 같은 칸 · 더 느림 · 검색어 안 맞음 · 1초 넘김(R34 — 조건마다 slowCount 가 1 · 0 으로 갈린다)
         insertOp("m-err", SVC, T0 + 300, 70, true, "POST /orders");
         insertOp("n-err", SVC, T0 + 400, 80, true, "POST /payments");
         insertOp("m-ok-2", SVC, T0 + 3_100, 20, false, "GET /orders");
@@ -551,7 +551,8 @@ class TracePointsQueryTest {
         long bucketMs = TraceQueryService.validateAndPickBucket("svc-3", since, until);
         int cap = TraceQueryService.POINTS_ERRORS_MAX;
         List<String> plan = jdbc.query("EXPLAIN QUERY PLAN " + TraceQueryRepository.pointsSql(false, false),
-                (rs, n) -> rs.getString("detail"), bucketMs, "svc-3", since, until, cap, "svc-3", since, until, cap);
+                (rs, n) -> rs.getString("detail"), bucketMs, TraceQueryService.SLOW_THRESHOLD_MS,
+                "svc-3", since, until, cap, "svc-3", since, until, cap);
 
         assertTrue(plan.stream().anyMatch(d -> d.contains("idx_traces_service_start")), "서비스 · 시각 인덱스 — " + plan);
         assertTrue(plan.stream().anyMatch(d -> d.contains("sqlite_autoindex_traces_1")), "기본 키 되읽기 — " + plan);
@@ -1067,13 +1068,42 @@ class TracePointsQueryTest {
 
         JsonNode body = json(mvc, "/v1/trace-points?service=" + SVC + "&since=" + T0 + "&until=" + (T0 + ONE_MINUTE));
 
-        assertEquals(List.of("bucketMs", "totalCount", "errorCount", "errorsReduced", "points", "buckets"), fieldNames(body));
+        assertEquals(List.of("bucketMs", "totalCount", "errorCount", "slowCount", "errorsReduced", "points", "buckets"),
+                fieldNames(body));
         assertEquals(2, body.path("points").size(), "전제: 점 둘");
         assertEquals(List.of("traceId", "rootOperation", "startTime", "durationMs", "status", "hasError"),
                 fieldNames(body.path("points").get(0)));
         assertEquals(List.of("start", "count", "errorCount"), fieldNames(body.path("buckets").get(0)));
         assertEquals("ERROR", body.path("points").get(1).path("status").asText());
         assertTrue(body.path("points").get(1).path("hasError").asBoolean());
+    }
+
+    /**
+     * [Phase R34] R34/AC-R34-03-1/AC-R34-03-3 — 「1초 넘김」 = 오류가 아니면서 1000 ms 를 넘은 trace 수. 정각 1000 ms 는
+     * 안 센다 · 오류(상태 ERROR 또는 has_error)는 아무리 느려도 안 센다 · 칸이 여럿이어도 합한다 · ERROR 필터면 0.
+     * 질의 인자 차례(칸 크기 → 문턱)가 뒤바뀌면 이 값이 0 또는 전부로 갈라진다.
+     */
+    @Test
+    void countsOnlyNonErrorTracesSlowerThanOneSecond() {
+        insert("ok-999", SVC, T0 + 10, 999, false);
+        insert("ok-1000", SVC, T0 + 20, 1_000, false);
+        insert("ok-1001", SVC, T0 + 5_030, 1_001, false);            // 다른 칸 — 칸 합을 지난다
+        insert("err-2000", SVC, T0 + 40, 2_000, true);
+        jdbc.update("""
+                INSERT INTO traces (trace_id, root_operation, service_name, start_time, duration_ms,
+                                    status, span_count, service_count, has_error, received_at)
+                VALUES ('flag-3000', 'GET /op', ?, ?, 3000, 'OK', 1, 1, 1, ?)
+                """, SVC, T0 + 50, T0 + 50);                             // 상태 OK · 자식 오류 — 오류로 본다
+
+        TracePointsResponse all = points(T0, T0 + ONE_MINUTE);
+        assertEquals(2, all.buckets().size(), "전제: 행이 두 칸에 나뉜다");
+        assertEquals(5L, all.totalCount(), "전제: 다섯 행");
+        assertEquals(2L, all.errorCount(), "전제: 오류 둘(ERROR · has_error)");
+        assertEquals(1L, all.slowCount(), "1001 ms 하나만 — 999 · 정각 1000 · 오류 둘은 안 센다");
+
+        TracePointsResponse errorsOnly = service.listTracePoints(SVC, T0, T0 + ONE_MINUTE, SpanStatus.ERROR, null);
+        assertEquals(1L, errorsOnly.totalCount(), "전제: ERROR 필터는 상태 ERROR 행만");
+        assertEquals(0L, errorsOnly.slowCount(), "ERROR 필터면 0");
     }
 
     // ─── 헬퍼 ────────────────────────────────────────────────────────────
@@ -1169,6 +1199,7 @@ class TracePointsQueryTest {
         Map<Long, JsonNode> okRep = new HashMap<>();
         Set<String> expectedIds = new HashSet<>();
         long errors = 0;
+        long slow = 0;
         for (JsonNode t : traces) {
             long bucket = Math.floorDiv(t.path("startTime").asLong(), bucketMs) * bucketMs;
             boolean err = "ERROR".equals(t.path("status").asText()) || t.path("hasError").asBoolean();
@@ -1179,6 +1210,9 @@ class TracePointsQueryTest {
                 errors++;
                 expectedIds.add(t.path("traceId").asText());
             } else {
+                if (t.path("durationMs").asLong() > TraceQueryService.SLOW_THRESHOLD_MS) {
+                    slow++;
+                }
                 JsonNode cur = okRep.get(bucket);
                 if (cur == null || slowerOrLargerId(t, cur)) {
                     okRep.put(bucket, t);
@@ -1188,6 +1222,7 @@ class TracePointsQueryTest {
         okRep.values().forEach(t -> expectedIds.add(t.path("traceId").asText()));
         assertEquals(traces.size(), points.path("totalCount").asLong(), "totalCount = 목록 건수 · 조건 " + filter);
         assertEquals(errors, points.path("errorCount").asLong(), "errorCount = 목록 오류 건수 · 조건 " + filter);
+        assertEquals(slow, points.path("slowCount").asLong(), "slowCount = 목록 1초 넘김 건수 · 조건 " + filter);
         assertEquals(expectedIds, Set.copyOf(textValues(points.path("points"), "traceId")), "점 집합 · 조건 " + filter);
         Map<Long, long[]> actualCounts = new TreeMap<>();
         points.path("buckets").forEach(b ->

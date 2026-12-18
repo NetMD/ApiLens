@@ -422,6 +422,51 @@ class ResponseSnapshotIntegrationTest {
         assertTrue(wildcardErrors > 0, "목록 밖 오류 응답(*/* 그대로 · 기준 대조) 자리가 있다 — " + wildcardErrors);
     }
 
+    /**
+     * [Phase R34] R34/AC-R34-03-6 — DT-R34-3 · 변이 시험. AC 원문: 「새 칸을 뺀 응답을 넣으면 스냅샷 시험이 빨강 1 이다(작업
+     * 트리를 안 바꾸는 반전 입력을 먼저 쓴다)」. 기준판 그대로(= 새 칸이 없는 서버)는 빨강 · 요구 꼴은 차이 0 · 값이나 꼴이
+     * 다르면 빨강. 기준판 갈래는 매개변수 비교([5] · [14])와 겹치지만 남긴다 — 그쪽은 실제 서버가 칸을 낼 때 늘 초록이라,
+     * 「빼면 빨강」을 작업 트리를 안 바꾸고 재는 자리는 여기뿐이다.
+     */
+    @Test
+    void requiresTheSlowCountFieldOnTracePoints() throws IOException {
+        // SN-R30-04 — 기준판 그대로(칸 없음) = 빨강
+        JsonNode base04 = baselineTarget("SN-R30-04").get("body");
+        assertTrue(base04.isObject() && !base04.has("slowCount"), "전제: 기준판 본문에 slowCount 가 없다");
+        List<String> d1 = new ArrayList<>();
+        requireSlowCount("SN-R30-04", base04, d1);
+        assertTrue(d1.stream().anyMatch(s -> s.contains("AL-R34-1")), "칸 없는 본문은 빨강 — " + d1);
+        // 요구 꼴(정수 0) = 차이 0 · 접힌 몸은 기준과 같다
+        ObjectNode ok04 = base04.deepCopy();
+        ok04.put("slowCount", 0L);
+        List<String> d2 = new ArrayList<>();
+        assertEquals(base04, requireSlowCount("SN-R30-04", ok04, d2));
+        assertTrue(d2.isEmpty(), "요구 꼴은 차이 0 — " + d2);
+        // 값 다름(1) · 글자 "0" = 빨강
+        for (JsonNode bad : List.of(JSON.getNodeFactory().numberNode(1L), JSON.getNodeFactory().textNode("0"))) {
+            ObjectNode b = base04.deepCopy();
+            b.set("slowCount", bad);
+            List<String> d = new ArrayList<>();
+            requireSlowCount("SN-R30-04", b, d);
+            assertTrue(d.stream().anyMatch(s -> s.contains("AL-R34-1")), "값 " + bad + " 은 빨강 — " + d);
+        }
+        // SN-R30-13 — 요구 꼴 명세(slowCount 속성 포함) = 차이 0 (server:DVS-R34-1 — body 아래)
+        JsonNode shaped = r33Shaped(baselineSpecTarget(), true).get("body");
+        List<String> d3 = new ArrayList<>();
+        requireSlowCount("SN-R30-13", shaped, d3);
+        assertTrue(d3.isEmpty(), "요구 꼴 명세는 차이 0 — " + d3);
+        // 속성 뺌 · format int32 = 빨강
+        ObjectNode noSlow = shaped.deepCopy();
+        ((ObjectNode) noSlow.at(SLOW_COUNT_PROPS)).remove("slowCount");
+        ObjectNode int32 = shaped.deepCopy();
+        ((ObjectNode) int32.at(SLOW_COUNT_PROPS + "/slowCount")).put("format", "int32");
+        for (JsonNode bad : List.of(noSlow, int32)) {
+            List<String> d = new ArrayList<>();
+            requireSlowCount("SN-R30-13", bad, d);
+            assertTrue(d.stream().anyMatch(s -> s.contains("AL-R34-1")), "속성 없음 · int32 는 빨강 — " + d);
+        }
+    }
+
     /** (메서드 · 경로 · 상태) 자리 이름 — {@link #R33_DECLARED_JSON_ERRORS} 의 꼴. */
     private static String errorSite(String method, String path, String status) {
         return method.toUpperCase(Locale.ROOT) + " " + path + " " + status;
@@ -435,16 +480,21 @@ class ResponseSnapshotIntegrationTest {
 
     /** 기준 자료(3.4.1)의 {@code /v3/api-docs} 대상(SN-R30-13) 한 개. */
     private static JsonNode baselineSpecTarget() throws IOException {
+        return baselineTarget("SN-R30-13");
+    }
+
+    /** 기준 자료(3.4.1)에서 번호가 {@code sn} 인 대상 한 개. */
+    private static JsonNode baselineTarget(String sn) throws IOException {
         JsonNode baseline;
         try (InputStream in = ResponseSnapshotIntegrationTest.class.getResourceAsStream(SNAPSHOT_RESOURCE)) {
             requireUsable(baseline = in == null ? null : JSON.readTree(in));
         }
         for (JsonNode t : baseline.get("targets")) {
-            if ("SN-R30-13".equals(t.get("sn").asText())) {
+            if (sn.equals(t.get("sn").asText())) {
                 return t;
             }
         }
-        return fail("전제: 기준 자료에 SN-R30-13 이 있다");
+        return fail("전제: 기준 자료에 " + sn + " 이 있다");
     }
 
     /** 요구 꼴 사본에서 {@code POST /v1/spans} 400 의 JSON 두 형제 키 매체 — 둘 다 있어야 한다(전제). */
@@ -462,9 +512,12 @@ class ResponseSnapshotIntegrationTest {
     /**
      * 기준 명세를 R33 요구 꼴로 바꾼 사본 — 응답 2xx 와 요청 본문을 JSON 두 키(agent jar = octet-stream)로 · 선언된 오류 응답
      * 네 자리({@link #R33_DECLARED_JSON_ERRORS})를 JSON 두 키로(withRef 면 공용 조각 참조 + 옮긴 예시 · 아니면 옛 inline schema 그대로).
+     * [Phase R34] 대표 점 응답 schema 에 AL-R34-1 이 요구하는 {@code slowCount} 속성도 넣는다(지금 서버의 명세 꼴).
      */
     private static JsonNode r33Shaped(JsonNode target, boolean withRef) {
         ObjectNode copy = target.deepCopy();
+        ((ObjectNode) copy.path("body").at(SLOW_COUNT_PROPS)).putObject("slowCount")
+                .put("type", "integer").put("format", "int64");
         for (Map.Entry<String, JsonNode> p : copy.path("body").path("paths").properties()) {
             for (Map.Entry<String, JsonNode> m : p.getValue().properties()) {
                 JsonNode body = m.getValue().path("requestBody").path("content");
@@ -575,6 +628,8 @@ class ResponseSnapshotIntegrationTest {
             actBody = withPlaceholderVersion(actBody);
             actBody = requireR33MediaKeys(expBody, actBody, diffs);
         }
+        // [Phase R34] R34/AC-R34-03-6 — AL-R34-1 은 R33 접기 뒤 · walk 앞(앞에 두면 R33 접기가 보는 트리가 달라진다).
+        actBody = requireSlowCount(sn, actBody, diffs);
         Set<String> shapeOnly = new HashSet<>();
         for (String p : volatilePointers) {
             if (p.startsWith(sn + ":")) {
@@ -592,6 +647,45 @@ class ResponseSnapshotIntegrationTest {
         walk(sn, "", expBody, actBody, shapeOnly, diffs);
         return diffs;
     }
+
+    /**
+     * [Phase R34] R34/AC-R34-03-4/R34/AC-R34-03-6 — AL-R34-1(요구 · 허용이 아니다 · 설계 본편 §3 SX-R34-15 · 부록 C2-1).
+     * 기준 자료(3.4.1)는 고치지 않는다 — 더해진 칸 {@code slowCount} 를 여기서 <b>요구</b>하고, 맞으면 그 칸만 접어 나머지를
+     * 기준과 대조한다. ① SN-R30-04 본문의 {@code /slowCount} 가 정수 0(고정 자료의 정상 trace 는 120ms 뿐) ② SN-R30-13 명세의
+     * {@code TracePointsResponse} 속성 {@code slowCount} 가 형제 {@code errorCount} 와 같은 {@code integer/int64}. 틀리면 접지
+     * 않는다 — walk 가 「기준에 없는 칸」을 한 줄 더 낸다(빨강 수는 1 이상 · AL-R34-1 줄이 반드시 든다).
+     *
+     * <p>★못 재는 것 그 자리에: 칸의 <b>차례</b>는 이 가드가 못 본다(walk 가 키 차례를 무시) — 차례는
+     * {@code TracePointsQueryTest.serializesTheResponseFieldsInContractOrder} 가 본다. 이 파일은 Jackson 2 고정이다.
+     */
+    static JsonNode requireSlowCount(String sn, JsonNode actBody, List<String> diffs) {
+        if ("SN-R30-04".equals(sn)) {
+            JsonNode v = actBody != null && actBody.isObject() ? actBody.get("slowCount") : null;
+            if (v == null || !v.isIntegralNumber() || v.longValue() != 0L) {
+                diffs.add(sn + ":/slowCount AL-R34-1 required integer 0 but was " + v);
+                return actBody;
+            }
+            ObjectNode copy = actBody.deepCopy();
+            copy.remove("slowCount");
+            return copy;
+        }
+        if ("SN-R30-13".equals(sn)) {
+            JsonNode props = actBody == null ? null : actBody.at(SLOW_COUNT_PROPS);
+            ObjectNode want = JSON.createObjectNode().put("type", "integer").put("format", "int64");
+            JsonNode got = props != null && props.isObject() ? props.get("slowCount") : null;
+            if (!want.equals(got)) {
+                diffs.add(sn + ":" + SLOW_COUNT_PROPS + "/slowCount AL-R34-1 required " + want + " but was " + got);
+                return actBody;
+            }
+            ObjectNode copy = actBody.deepCopy();
+            ((ObjectNode) copy.at(SLOW_COUNT_PROPS)).remove("slowCount");
+            return copy;
+        }
+        return actBody;
+    }
+
+    /** SN-R30-13 명세에서 대표 점 응답 schema 의 속성 자리(AL-R34-1 이 보는 곳). */
+    private static final String SLOW_COUNT_PROPS = "/components/schemas/TracePointsResponse/properties";
 
     /**
      * [Phase R33] R33/AC-R33-01-2/R33/AC-R33-02-1 — AL-R33-1 · AL-R33-2(요구 꼴). 사용자 명시 결정(RD-R33-1 ⓑ — 「허용」이

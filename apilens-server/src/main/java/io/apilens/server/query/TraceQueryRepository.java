@@ -171,6 +171,7 @@ public class TraceQueryRepository {
             long bucketIndex,
             long count,
             long errorCount,
+            long slowCount,
             String traceId,
             String rootOperation,
             long startTime,
@@ -211,9 +212,12 @@ public class TraceQueryRepository {
                                                    String likePattern, long bucketMs, int errorsMax) {
         StringBuilder sql = new StringBuilder();
         List<Object> args = new ArrayList<>();
-        // ① 칸 크기 · ②③④ 서비스 · 창 — 칸 묶음은 창 안 행을 인덱스 범위로 한 번 훑는다.
+        // ① 칸 크기 · ② 느림 문턱 · ③④⑤ 서비스 · 창 — 칸 묶음은 창 안 행을 인덱스 범위로 한 번 훑는다.
+        // [Phase R34] R34/AC-R34-03-1 — ② 는 ① 바로 뒤여야 한다(DD-R34-12 차례 · 뒤바뀌면 문턱과 칸 크기가 서로
+        // 바뀐다). 시험의 EXPLAIN 손 묶음(TracePointsQueryTest)도 같은 차례를 따른다.
         sql.append(POINTS_AGG_HEAD);
         args.add(bucketMs);
+        args.add(TraceQueryService.SLOW_THRESHOLD_MS);
         args.add(service);
         args.add(since);
         args.add(until);
@@ -241,12 +245,13 @@ public class TraceQueryRepository {
         }
     }
 
-    /** 칸 묶음 머리 — 창 안 행에서 칸마다 건수 · 오류 건수 · 정상 키 · 오류 키를 만든다. */
+    /** 칸 묶음 머리 — 창 안 행에서 칸마다 건수 · 오류 건수 · 느림 건수 · 정상 키 · 오류 키를 만든다. */
     private static final String POINTS_AGG_HEAD = """
             WITH agg AS (
                 SELECT start_time / ?                                             AS b
                      , COUNT(*)                                                   AS cnt
                      , SUM(err)                                                   AS err_cnt
+                     , SUM(CASE WHEN err = 0 AND d > ? THEN 1 ELSE 0 END)         AS slow_cnt
                      , MAX(CASE WHEN err = 0 THEN printf('%019d', d) || trace_id END) AS ok_key
                      , MAX(CASE WHEN err = 1 THEN printf('%019d', d) || trace_id END) AS err_key
                   FROM (
@@ -273,6 +278,7 @@ public class TraceQueryRepository {
                  , a.b       AS b
                  , a.cnt     AS cnt
                  , a.err_cnt AS err_cnt
+                 , a.slow_cnt AS slow_cnt
                  , NULL      AS trace_id
                  , NULL      AS root_operation
                  , NULL      AS start_time
@@ -281,20 +287,20 @@ public class TraceQueryRepository {
                  , NULL      AS has_error
               FROM agg a
             UNION ALL
-            SELECT 'P', a.b, NULL, NULL
+            SELECT 'P', a.b, NULL, NULL, NULL
                  , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error
               FROM agg a
               JOIN traces t ON t.trace_id = substr(a.ok_key, 20)
              WHERE a.ok_key IS NOT NULL
             UNION ALL
-            SELECT 'P', a.b, NULL, NULL
+            SELECT 'P', a.b, NULL, NULL, NULL
                  , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error
               FROM agg a
               JOIN traces t ON t.trace_id = substr(a.err_key, 20)
              WHERE a.err_key IS NOT NULL
                AND (SELECT errs FROM tot) > ?
             UNION ALL
-            SELECT 'P', NULL, NULL, NULL
+            SELECT 'P', NULL, NULL, NULL, NULL
                  , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error
               FROM traces t
              WHERE t.service_name = ?
@@ -311,10 +317,10 @@ public class TraceQueryRepository {
     private static final RowMapper<PointRow> POINT_ROW_MAPPER = (rs, rowNum) -> {
         if ("B".equals(rs.getString("kind"))) {
             return new PointRow(true, rs.getLong("b"), rs.getLong("cnt"), rs.getLong("err_cnt"),
-                    null, null, 0L, 0L, null, false);
+                    rs.getLong("slow_cnt"), null, null, 0L, 0L, null, false);
         }
         String status = rs.getString("status");
-        return new PointRow(false, 0L, 0L, 0L,
+        return new PointRow(false, 0L, 0L, 0L, 0L,
                 rs.getString("trace_id"),
                 rs.getString("root_operation"),
                 rs.getLong("start_time"),

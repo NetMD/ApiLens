@@ -36,6 +36,7 @@ import java.util.List;
  * @param bucketMs      size of one time bucket chosen by the server from the window length (milliseconds)
  * @param totalCount    traces in the window (sum of {@code buckets[].count})
  * @param errorCount    error traces in the window (sum of {@code buckets[].errorCount})
+ * @param slowCount     non-error traces in the window slower than 1000 ms (exactly 1000 ms is not slow)
  * @param errorsReduced true when errors exceeded the safety cap and were reduced to the slowest one per bucket
  * @param points        representative points — normal first, then errors; each by startTime, then traceId
  * @param buckets       buckets holding at least one trace, ordered by start
@@ -44,6 +45,8 @@ public record TracePointsResponse(
         long bucketMs,
         long totalCount,
         long errorCount,
+        // [Phase R34] R34/AC-R34-03-4 — errorCount 뒤 · errorsReduced 앞(DD-R34-12 · JSON 차례 = 필드 차례)
+        long slowCount,
         boolean errorsReduced,
         List<TracePoint> points,
         List<TraceBucket> buckets

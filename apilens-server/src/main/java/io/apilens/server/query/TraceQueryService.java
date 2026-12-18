@@ -71,6 +71,10 @@ public class TraceQueryService {
     static final int POINTS_MAX_CONCURRENT = 1;
     static final long POINTS_PERMIT_WAIT_MS = 2_000L;
     static final long POINTS_SLOW_LOG_MS = 1_000L;
+    // [Phase R34] R34/AC-R34-03-1/AC-R34-03-3 — 「1초 넘김」 판정 문턱(오류가 아니면서 이 값을 넘은 trace · 정각은
+    // 안 셈). 질의에는 바인딩 인자로만 넘긴다(DD-R34-12 · 글자 박기 0). 위 로그 문턱과 값만 같고 뜻은 다르다 —
+    // 서로 대신 쓰지 않는다. 화면 colors.ts 의 SLOW_THRESHOLD_MS 와 같은 값이어야 한다(경계 시험이 양쪽에 하나씩).
+    static final long SLOW_THRESHOLD_MS = 1_000L;
 
     private static final Logger log = LoggerFactory.getLogger(TraceQueryService.class);
 
@@ -304,11 +308,13 @@ public class TraceQueryService {
         List<TracePoint> points = new ArrayList<>();
         long totalCount = 0L;
         long errorCount = 0L;
+        long slowCount = 0L;
         for (TraceQueryRepository.PointRow row : rows) {
             if (row.bucketRow()) {
                 buckets.add(new TraceBucket(row.bucketIndex() * bucketMs, row.count(), row.errorCount()));
                 totalCount += row.count();
                 errorCount += row.errorCount();
+                slowCount += row.slowCount();
             } else {
                 points.add(new TracePoint(row.traceId(), row.rootOperation(), row.startTime(), row.durationMs(),
                         row.status(), row.hasError()));
@@ -318,7 +324,7 @@ public class TraceQueryService {
         points.sort(POINT_ORDER);
         // 「줄여 보냈다」 판정 = SQL 의 넘침 갈래 판정과 같은 수 · 같은 순간(칸 오류 건수의 합).
         boolean errorsReduced = errorCount > POINTS_ERRORS_MAX;
-        return new TracePointsResponse(bucketMs, totalCount, errorCount, errorsReduced,
+        return new TracePointsResponse(bucketMs, totalCount, errorCount, slowCount, errorsReduced,
                 List.copyOf(points), List.copyOf(buckets));
     }
 
