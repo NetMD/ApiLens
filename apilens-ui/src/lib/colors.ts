@@ -51,7 +51,7 @@ export function statusColorKey(
  * [R10] AC-06-3 — health 신호등 토큰 hex 미러.
  *
  * 기존 STATUS_HEX (trace status 3종) 와 의도 분리. index.css @theme `--color-health-*` 4 토큰과 값 일치 의무.
- * [R34 · UQ-R34-4] 네 값은 사용자 결정(시안 값)으로 바뀌었다 — 키 · 뜻 그대로.
+ * [R34 · UQ-R34-4] 네 값은 사용자 결정(시안 값)으로 바뀌었다 — 키 · 뜻 그대로. 바꾼 날 2026-12-18 · 옛 값 넷 `#22C55E` · `#F59E0B` · `#EF4444` · `#A8A29E`.
  */
 export const STATUS_HEX_HEALTH: Record<HealthStatus, string> = {
   active:   '#0B7A6B', // --color-health-active (정상)
