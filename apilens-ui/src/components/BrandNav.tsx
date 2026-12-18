@@ -6,17 +6,20 @@
 //
 // 불변식:
 //   - 모든 Link 는 searchAcrossRoutes(searchParams) 경유 (SH-06 — service/range/live/status/q 보존, 🔴 제약 ⑤)
-//   - 활성 표시 = bg-stone-100 text-stone-900 font-medium + aria-current="page" (SH-12 전례)
+//   - 활성 표시 = 밝은 알약(bg-band-fg text-stone-900 font-medium) + aria-current="page" (SH-12 전례 · R34 띠 색으로 바꿈)
+// [R34 · 부록 A2.2 · UXD-R34-2] 띠 안 글자 클래스를 띠 토큰으로 함께 바꾼다(어두운 바탕에서 글자가 사라지지 않게).
 //   - settingsActive = pathname === '/settings' (planner §11.2-4 / Header.tsx:43-45 전례 동형)
 import type { ReactNode } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { searchAcrossRoutes } from '../lib/routeSearch';
 import { APP_VERSION } from '../lib/version';
+import { BAND_FOCUS_RING } from '../lib/bandClasses';
+import { RouteGlyph } from './RouteGlyph';
 
 const ACTIVE_MENU_CLASS =
-  'px-3 py-1.5 text-sm rounded-md text-stone-900 font-medium bg-stone-100';
+  `px-3 py-1.5 text-sm rounded-full font-medium bg-band-fg text-stone-900 ${BAND_FOCUS_RING}`;
 const INACTIVE_MENU_CLASS =
-  'px-3 py-1.5 text-sm rounded-md text-stone-500 hover:text-stone-900 hover:bg-stone-50';
+  `px-3 py-1.5 text-sm rounded-full text-band-fg-muted hover:text-band-fg hover:bg-band-raised ${BAND_FOCUS_RING}`;
 
 export function BrandNav(): ReactNode {
   const location = useLocation();
@@ -32,9 +35,10 @@ export function BrandNav(): ReactNode {
 
   return (
     <div className="flex items-center gap-3">
-      <span className="text-base font-semibold text-stone-900">ApiLens</span>
+      <RouteGlyph variant="brand" />
+      <span className="text-[17px] font-bold text-band-fg">ApiLens</span>
       {/* Phase R12 (FR-D3, AC-D3-2): 버전 리터럴 하드코딩 → APP_VERSION 상수 (T-02) */}
-      <span className="text-xs text-stone-500">{APP_VERSION}</span>
+      <span className="text-xs text-band-fg-faint">{APP_VERSION}</span>
       <nav className="ml-4 flex items-center gap-1" aria-label="Main navigation">
         <Link
           to={{ pathname: '/', search }}

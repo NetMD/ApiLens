@@ -30,9 +30,9 @@ export function FirstRunGuard({ children }: Props): ReactNode {
     refetchOnWindowFocus: false,
   });
 
-  // SH-08 — flash of authenticated content 회피: 헤더 skeleton 만.
+  // SH-08 — flash of authenticated content 회피: 헤더 skeleton 만. [R34 · DD-R34-18] 색 클래스만 띠 토큰으로.
   if (isLoading) {
-    return <header className="h-14 border-b border-stone-200 bg-white" />;
+    return <header className="h-14 border-b border-band-raised bg-band" />;
   }
 
   // SH-07 — fallback: 빈 화면/무한 로딩 절대 금지. children 통과 + 운영자가 [+]로 wizard 재진입 가능.

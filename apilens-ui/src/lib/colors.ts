@@ -1,19 +1,36 @@
-// status별 색상 매핑.
+// status별 색상 매핑 · 색 미러.
 // - 시맨틱 컬러 단일 출처는 src/index.css @theme. (NFR-05)
-// - STATUS_HEX는 Recharts 등 JS에서 hex가 직접 필요한 경우의 미러일 뿐.
-//   index.css의 --color-status-* 와 hex가 일치해야 함.
+// - 이 파일의 *_HEX 는 SVG 속성 · Recharts 처럼 클래스를 못 쓰는 자리를 위한 미러일 뿐이다.
+//   [R34 · DD-R34-17] hex 는 index.css 와 이 파일 두 곳에만 둔다 · 값이 같은지는 test/colors.test.ts(DT-R34-11)가 잰다.
 import type { HealthStatus, TraceSummary } from '../types/api';
 
 export type StatusColorKey = 'ok' | 'error' | 'slow';
 
-/** 1초 초과 trace는 'slow'로 분류. */
+/** 1초 초과 trace는 'slow'로 분류. 서버 `TraceQueryService.SLOW_THRESHOLD_MS` 와 같은 값(DD-R34-12 · 두 곳 경계 시험). */
 export const SLOW_THRESHOLD_MS = 1000;
 
-/** index.css @theme 의 --color-status-* 와 일치해야 하는 미러. */
+/** index.css @theme 의 --color-status-ok · -error · -slow 와 일치해야 하는 미러. */
 export const STATUS_HEX: Record<StatusColorKey, string> = {
-  ok:    '#888780',
-  error: '#E24B4A',
-  slow:  '#BA7517',
+  ok:    '#7D8792',
+  error: '#D4281C',
+  slow:  '#B86A00',
+};
+
+/**
+ * [R34 · 부록 A1.5 · 정정 screen:DVS-R34-8] 잉크색 — index.css `--color-stone-900` 미러.
+ * 쓰는 쪽 = Trace 그래프의 보통 선(`EDGE_STROKE_INK = INK_HEX`)만. HTML 요소는 `text-stone-900` 클래스를 쓴다.
+ */
+export const INK_HEX = '#12161C';
+
+/**
+ * [R34 · 부록 A1.5] 산점도(Recharts) 중성색 — stone 200 · 300 · 400 · 500 미러(의미색 아님).
+ * grid = 눈금 칸 선 · guide = 가로세로 안내선 · axis = 축 선 · tick = 축 눈금 글자.
+ */
+export const CHART_HEX: Readonly<{ grid: string; guide: string; axis: string; tick: string }> = {
+  grid:  '#D3D8DE',
+  guide: '#C3C9D1',
+  axis:  '#7D8792',
+  tick:  '#4A5360',
 };
 
 /**
@@ -31,21 +48,16 @@ export function statusColorKey(
 }
 
 /**
- * [R10] AC-06-3 (D-H10-03 비협상 — V-USER-R10-03 sign-off) — health 신호등 토큰 hex 미러.
+ * [R10] AC-06-3 — health 신호등 토큰 hex 미러.
  *
- * 기존 STATUS_HEX (trace status 3종) 와 의도 분리. index.css @theme `--color-health-*`
- * 4 토큰과 hex 일치 의무. Architect 가 brand grayscale 와 충돌한다고 자체 판단해서
- * hex 변경 시도 시 ESCALATE 의무 (Design §0.3 회귀 진원지 #5).
- *
- * 회귀 가드 grep:
- *   정방향: 4 hex 정확 4 hit (STATUS_HEX_HEALTH 영역)
- *   반대 (lock-in 금지): 이전 갈색 톤 active hex 잔존 0 hit 회귀 차단
+ * 기존 STATUS_HEX (trace status 3종) 와 의도 분리. index.css @theme `--color-health-*` 4 토큰과 값 일치 의무.
+ * [R34 · UQ-R34-4] 네 값은 사용자 결정(시안 값)으로 바뀌었다 — 키 · 뜻 그대로.
  */
 export const STATUS_HEX_HEALTH: Record<HealthStatus, string> = {
-  active:   '#22C55E', // --color-health-active (green-500)
-  stale:    '#F59E0B', // --color-health-stale  (amber-500)
-  inactive: '#EF4444', // --color-health-inactive (red-500)
-  never:    '#A8A29E', // --color-health-never  (stone-400, status-idle 와 hex 동일 / 의도 분리)
+  active:   '#0B7A6B', // --color-health-active (정상)
+  stale:    '#B86A00', // --color-health-stale  (지연)
+  inactive: '#D4281C', // --color-health-inactive (끊김)
+  never:    '#7D8792', // --color-health-never  (대기 · status-idle 와 값 같음 / 의도 분리)
 };
 
 /**

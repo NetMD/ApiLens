@@ -9,6 +9,8 @@
 // [R28/UXD-35 · AC-28-04-2ⓑ] 접힘 장치 — 한 줄에 안 들어가면 오른쪽 조작 묶음 전체가 아래 줄 오른쪽으로 내려간다
 //   (넓은 창은 지금과 같은 한 줄 56px · 아주 좁은 창은 오른쪽 묶음도 안에서 줄을 바꾼다 — 어느 폭에서도 화면 밖 조작 0).
 //   클래스만 바꾼다 — 새 요소 0 · hideDashboardControls 게이트 그대로(이 헤더를 쓰는 화면은 대시보드 하나).
+// [R34 · DD-R34-18 · UXD-R34-1~4] 어두운 머리띠 — 색 클래스를 띠 토큰으로 · min-h-14 를 두고 위아래 5px
+//   (조각 44 + 5 × 2 = 54 < 56 → 한 줄은 지금과 같은 56px) · 로고 옆 세로 구분선은 뺀다. 문구 · aria-* 무변(PS-R34-4).
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { searchAcrossRoutes } from '../lib/routeSearch';
@@ -18,6 +20,7 @@ import { ServiceSelector } from './ServiceSelector';
 import { TimeRangeSelector } from './TimeRangeSelector';
 import { LiveToggle } from './LiveToggle';
 import { ChartPauseButton } from './ChartPauseButton';
+import { BAND_FOCUS_RING } from '../lib/bandClasses';
 
 interface Props {
   service: string | null;
@@ -49,12 +52,11 @@ export function Header({
   const search = searchAcrossRoutes(searchParams);
 
   return (
-    <header className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-stone-200 bg-white px-6 py-2">
+    <header className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-band-raised bg-band px-6 py-[5px]">
       {/* Phase R12 (FR-B4, AC-B4-1): 좌측부 (로고+버전+네비) → BrandNav 공통 승격 (UX-G-01 / 설계 §3.2.1).
           W-03 가로 메뉴 / SH-06 search 보존 / SH-12 활성 표시는 BrandNav 내부로 이동 — 의미 변경 0. */}
       <div className="flex shrink-0 items-center gap-3">
         <BrandNav />
-        <div aria-hidden className="mx-2 h-6 border-r border-stone-200" />
       </div>
       {!hideDashboardControls && (
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
@@ -64,7 +66,7 @@ export function Header({
             to={{ pathname: '/setup', search }}
             aria-label="Add service"
             title="Service 를 추가해요"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-stone-200 bg-white text-base font-medium text-stone-500 hover:bg-stone-50 hover:text-stone-900"
+            className={`inline-flex h-11 w-11 items-center justify-center rounded-md border border-band-line text-base font-medium text-band-fg hover:bg-band-raised ${BAND_FOCUS_RING}`}
           >
             +
           </Link>

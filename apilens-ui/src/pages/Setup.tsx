@@ -311,11 +311,12 @@ export function Setup(): ReactNode {
   return (
     <div className="flex h-full flex-col bg-stone-50">
       {/* 헤더 — wizard 전용 (Dashboard 컨트롤 안 노출, 좌측 메뉴는 보임 + 우상단 건너뛰기). */}
-      <header className="flex h-14 items-center justify-between border-b border-stone-200 bg-white px-6">
+      {/* [R34 · DD-R34-18 · 부록 A2.1] 어두운 머리띠 — 색 클래스만 띠 토큰으로(띠 안 글자 클래스 포함 · 문구 · aria 무변). */}
+      <header className="flex h-14 items-center justify-between border-b border-band-raised bg-band px-6">
         <div className="flex items-center gap-3">
-          <span className="text-base font-semibold text-stone-900">ApiLens</span>
+          <span className="text-base font-semibold text-band-fg">ApiLens</span>
           {/* Phase R12 (FR-D3, AC-D3-2): 버전 리터럴 → APP_VERSION (DG-01 — wizard 헤더 구조는 유지, 상수만 공유) */}
-          <span className="text-xs text-stone-500">{APP_VERSION}</span>
+          <span className="text-xs text-band-fg-faint">{APP_VERSION}</span>
         </div>
         {/* 우상단 — 취소(즉시 나가기, confirm 없음) / 건너뛰기(confirm 후 setup 완료 마킹). */}
         <div className="flex items-center gap-4">
@@ -323,7 +324,7 @@ export function Setup(): ReactNode {
             type="button"
             onClick={handleCancel}
             disabled={isCompleting}
-            className="text-sm text-stone-500 hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="text-sm text-band-fg-muted hover:text-band-fg disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="취소"
           >
             취소
@@ -332,7 +333,7 @@ export function Setup(): ReactNode {
             type="button"
             onClick={() => setSkipConfirmOpen(true)}
             disabled={isCompleting}
-            className="text-sm text-stone-500 hover:text-stone-900 disabled:cursor-not-allowed disabled:opacity-50"
+            className="text-sm text-band-fg-muted hover:text-band-fg disabled:cursor-not-allowed disabled:opacity-50"
             aria-label="건너뛰기"
           >
             건너뛰기 →

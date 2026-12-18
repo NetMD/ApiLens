@@ -38,6 +38,13 @@ export function formatDuration(ms: number): string {
 }
 
 /**
+ * [R34 · 부록 A1.6 · UC-R34-5] 건수 → 천 단위 쉼표(예: 1,204). 대시보드 요약 줄 · 범례 안내가 같은 꼴을 쓴다.
+ */
+export function formatCount(value: number): string {
+  return value.toLocaleString();
+}
+
+/**
  * JSON 문자열을 2-space pretty print.
  * parse 실패 시 원본 그대로. 빈 문자열은 빈 문자열.
  */

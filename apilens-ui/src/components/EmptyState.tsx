@@ -3,7 +3,9 @@
 // - "no-traces": 선택 시간 범위에 trace 0건
 //
 // 라벨은 영어, 도움말은 한국어 (NFR-07 — 카피 정책 혼합).
+// [R34 · 부록 A3.1 · FT-R34-5] 모양만 — 틀 맨 위에 노선 그림말(읽기 도구 밖). 받는 값 · 제목 · 도움말 · role 무변(INV-R34-19).
 import type { ReactNode } from 'react';
+import { RouteGlyph } from './RouteGlyph';
 
 export type EmptyKind = 'no-services' | 'no-traces';
 
@@ -38,6 +40,7 @@ export function EmptyState({ kind }: Props): ReactNode {
       role="status"
       className="flex h-full min-h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-stone-200 bg-stone-50 p-8 text-center"
     >
+      <RouteGlyph variant="empty" />
       <p className="text-base font-medium text-stone-900">{title}</p>
       <p className="max-w-md text-sm text-stone-500">{help}</p>
     </div>
