@@ -19,6 +19,7 @@ import {
   BROKEN_BOX_W,
   BROKEN_GAP,
   LOWER_LINE_H,
+  LOWER_LINE_TOP,
   NODE_H,
   brokenTail,
   labelLines,
@@ -116,8 +117,10 @@ export function SpanNode({ data, selected }: NodeProps<SpanFlowNode>): ReactNode
   const pillClass = [
     'flex items-center gap-2.5 rounded-[30px] text-left cursor-pointer',
     'focus-visible:outline-3 focus-visible:outline-stone-900',
+    // [R34 스모크 보충 · SM-R34-14] 고른 역의 초점 고리는 알약 안쪽(offset −6)에 — 바깥 offset 9 는 알약 아래 12px 까지 내려와
+    //   아래 줄 글자를 그었다. 겹 고리(흰 틈 4 + 잉크 3 · UXD-R34-15)는 그대로 · 바깥 끝 = 알약 아래 7px.
     selected
-      ? 'ring-3 ring-stone-900 ring-offset-4 ring-offset-white focus-visible:outline-offset-[9px]'
+      ? 'ring-3 ring-stone-900 ring-offset-4 ring-offset-white focus-visible:outline-offset-[-6px]'
       : 'focus-visible:outline-offset-3',
     broken
       ? 'border-[3px] border-status-error bg-status-error-tint px-2.5'
@@ -165,7 +168,7 @@ export function SpanNode({ data, selected }: NodeProps<SpanFlowNode>): ReactNode
       {secondary && (
         <p
           className="absolute left-0 truncate text-center font-mono text-[11px] leading-4 text-stone-500"
-          style={{ top: NODE_H + 2, width: box.pillWidth }}
+          style={{ top: NODE_H + LOWER_LINE_TOP, width: box.pillWidth }}
         >
           {secondary}
         </p>

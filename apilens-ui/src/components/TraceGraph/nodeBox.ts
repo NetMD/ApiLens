@@ -17,8 +17,14 @@ export const PILL_CHROME_PX = 48;
 export const BROKEN_GAP = 8;
 export const BROKEN_BOX_W = 320;
 export const BROKEN_BOX_MAX_H = 168;
-/** 역 아래 줄 자리 = 위 틈 2 + 줄 높이 16. */
+/** 역 아래 줄 몫(덩이 높이 셈) = 18 — 254 셈에 쓰는 값이라 그대로 둔다. */
 export const LOWER_LINE_H = 18;
+/**
+ * [R34 스모크 보충 · SM-R34-14] 아래 줄 위끝 = 알약 아래 9px(겹 고리 바깥 끝 7 + 틈 2 · 옛 값 2).
+ * 줄(높이 16)은 알약 아래 9~25 — 끊긴 역 상자 위끝(아래 줄 있을 때 알약 아래 26 = 18 + 틈 8) 안쪽이라 254 · 168 · 틈 8 셈은 안 바뀐다.
+ * 이웃 역 간격(nodesep 70)보다 작아 아래 역과도 안 겹친다.
+ */
+export const LOWER_LINE_TOP = 9;
 /**
  * [R34 · DD-R34-22 정정(screen:DVS-R34-9)] 끊긴 역 덩이 높이 = 늘 254(= 60 + 18 + 8 + 168).
  * 아래 줄 유무와 무관 · 측정 0 · 갈래 0 — 아래 줄이 있어도 상자 아래끝이 덩이 밖으로 안 나간다.

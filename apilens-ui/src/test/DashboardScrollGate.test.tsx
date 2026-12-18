@@ -38,6 +38,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import type { TraceBucket, TracePoint, TracePointsResponse, TraceSummary } from '../types/api';
 import type { ChartWindow } from '../components/LatencyScatter';
+import { DashboardSummary } from '../components/DashboardSummary';
 import type { BucketCounts } from '../lib/chartSample';
 
 interface ChartProps {
@@ -1412,5 +1413,25 @@ describe('Dashboard — 끊긴 요청 칸', () => {
     await tick(5_500);
     await waitFor(() => expect(within(chartSlot()).getByText('토큰이 필요해요')).toBeInTheDocument());
     await waitFor(() => expect(document.activeElement).toBe(chartSlot()));
+  });
+});
+
+// 제목이 빈 갈래(401 · 첫 응답 뒤 모름)는 빈 <h1> 을 남기지 않는다(WIG-D-62) — 읽기 도구가 빈 제목을 만나지 않게.
+describe('DashboardSummary empty title', () => {
+  const base = {
+    summaryKnown: false,
+    slowKnown: false,
+    brokenMasked: false,
+    totalCount: null,
+    errorCount: null,
+    slowCount: null,
+  };
+  it('rendersNoHeadingWhenBlockedOrUnknownAfterFirstReply', () => {
+    const { rerender } = render(<DashboardSummary {...base} blocked chartState="ST-01" />);
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    rerender(<DashboardSummary {...base} blocked={false} chartState="ST-02" />);
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    rerender(<DashboardSummary {...base} blocked={false} chartState="ST-01" />);
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
   });
 });

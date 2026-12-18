@@ -167,8 +167,11 @@ export function TraceDetail(): ReactNode {
           </span>
         </header>
 
-        {/* 그래프 카드 — 범례 = 카드 머리(UXD-R34-13) · 최소 높이 360px(D-06 승계) */}
-        <div className="mx-4 flex min-h-[360px] flex-1 flex-col overflow-hidden rounded-[10px] border border-stone-200 bg-white">
+        {/* 그래프 카드 — 범례 = 카드 머리(UXD-R34-13) · 최소 높이 360px(D-06 승계).
+            [R34 스모크 보충 · SM-R34-13] 띠(56)를 얹어 아래 패널(상한 45vh)이 창 밖으로 밀렸다(1280×800 44px · 1024×768 62px).
+            최소 높이 = min(360px, 55vh − 140px) — 140 = 띠 56 + 머리 줄 56 + 패널 위 틈 12 + 아래 틈 16.
+            창이 낮으면 그래프 쪽이 줄고 패널(하한 200 · 상한 45vh)은 그대로 창 안에 다 보인다. 900 높이 이상은 거의 360 그대로. */}
+        <div className="mx-4 flex min-h-[min(360px,calc(55vh_-_140px))] flex-1 flex-col overflow-hidden rounded-[10px] border border-stone-200 bg-white">
           {!isLoading && !isError && data && spans.length > 0 && (
             <div className="shrink-0 border-b border-stone-200 px-4 py-2">
               <Legend />

@@ -41,15 +41,24 @@ function titleText(p: Props): string {
 }
 
 const VALUE_CLASS = 'text-[22px] font-bold tabular-nums';
+const TITLE_CLASS = 'min-h-[2.25rem] text-[28px] font-bold leading-9 text-balance text-stone-900';
 
 export function DashboardSummary(p: Props): ReactNode {
   const known = !p.blocked && p.summaryKnown;
   const slowKnown = !p.blocked && p.slowKnown;
   const errorShown = known && !p.brokenMasked && p.errorCount !== null;
+  const title = titleText(p);
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
-      {/* 비어도 줄 높이 유지 — min-h 로 28px 한 줄 몫을 잡는다. */}
-      <h1 className="min-h-[2.25rem] text-[28px] font-bold leading-9 text-stone-900">{titleText(p)}</h1>
+      {/* 비어도 줄 높이 유지 — min-h 로 28px 한 줄 몫을 잡는다.
+          [R34 스모크 보충 · WIG-D-62] 제목이 빈 갈래(401 · 첫 응답 뒤 모름)는 빈 <h1> 을 남기지 않는다 —
+          같은 min-h 의 빈 자리(aria-hidden)만 그려 높이는 그대로 · 읽기 도구에 빈 제목 0. 글자는 새로 만들지 않는다.
+          [WIG-D-61] 28px 문장 제목 = text-balance(좁은 창 줄바꿈을 고르게). */}
+      {title !== '' ? (
+        <h1 className={TITLE_CLASS}>{title}</h1>
+      ) : (
+        <div aria-hidden="true" className={TITLE_CLASS} />
+      )}
       <dl className="flex gap-8">
         <div>
           <dt className="text-xs text-stone-500">수집된 trace</dt>
