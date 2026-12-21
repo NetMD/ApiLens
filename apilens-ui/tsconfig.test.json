@@ -1,0 +1,10 @@
+{
+  "//": "[R35 · CB-R35-K · AC-R35-11-3 · QR-R34-4] 시험 파일 타입 검사 길 — tsconfig.app.json 은 시험 폴더를 빼므로 따로 돈다. 명령 = npx tsc -p tsconfig.test.json",
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom", "node"]
+  },
+  "include": ["src"],
+  "exclude": []
+}
