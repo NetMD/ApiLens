@@ -406,7 +406,7 @@ curl -X DELETE http://localhost:8765/v1/services/my-app/instrument-config
 
 ### apilens.server URL 내부망 권장
 
-`apilens.server` 는 NAS dogfooding 시 동일 호스트 (`http://localhost:8765`) 가정. 외부 공개 endpoint 사용 시 TLS 종단 (향후 `apilens.server.ca-cert` 옵션 추가 예정) 적용 후 사용 권장. 현재는 plain HTTP 만 지원합니다.
+`apilens.server` 의 기본값은 같은 호스트의 collector (`http://localhost:8765`) 입니다. 외부 공개 endpoint 사용 시 TLS 종단 (향후 `apilens.server.ca-cert` 옵션 추가 예정) 적용 후 사용 권장. 현재는 plain HTTP 만 지원합니다.
 
 ### agent 와 사용자 앱 같은 JVM 가정
 

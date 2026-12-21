@@ -487,6 +487,9 @@ public class TraceQueryRepository {
     // [Phase H] AC-06-3 — Q-03 / Q-04 / D-03 healthStatus 임계. 사용자 명시 비협상 결정.
     // CLAUDE.md '아키텍처 핵심 원칙' 인용.
     // 5분 / 30분 도메인 임계 (성능 NFR 아님 — EXT-004 트리거 미일치).
+    // [Phase R35] R35/AC-R35-04-3 — 같은 두 값이 화면 상수(apilens-ui lib/constants.ts 의 HEALTH_ACTIVE_MAX_MS ·
+    //   HEALTH_STALE_MAX_MS)에 한 벌 더 있다. 기계로 맞대지 않는다 — 한쪽을 바꾸면 다른 쪽도 바꾼다(한계 · 설계 DD-R35-18 ·
+    //   열림 — DQ-R35-2 기본값 (가)). 경계 동작은 HealthStatusTest 네 이름이 고정한다.
     private static final long ACTIVE_THRESHOLD_MS = 300_000L;    // 5 minutes
     private static final long STALE_THRESHOLD_MS = 1_800_000L;   // 30 minutes
 
