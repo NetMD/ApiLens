@@ -810,3 +810,89 @@ describe('DataManagementSection — [최적화] 권고 (R28/AC-28-05-10·11)', (
     expect(screen.getByText(ADVICE_1)).toBeInTheDocument();
   });
 });
+
+// 권하는 순서 ①②③ · 수신 단추 두 자리 · 제자리 확인 상자 · 정리 중 창 초점 유지.
+describe('DataManagementSection — 권하는 순서와 확인 상자', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('showsSuggestedOrderAsOrderedListOfThreeGroups', async () => {
+    mockToggleApi(false, 'ok');
+    renderSection();
+    await screen.findByRole('button', { name: '수신 일시정지' });
+    expect(screen.getByText('권하는 순서 — 꼭 지키지 않아도 돼요')).toBeInTheDocument();
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(['① 수신 일시정지', '② 정리', '③ 수신 재개']);
+    // ② 안의 차례 = 지난 데이터 정리 → 최적화 → 전체 삭제.
+    const group2 = screen.getByRole('heading', { name: '② 정리' }).closest('li') as HTMLElement;
+    const names = within(group2).getAllByRole('button').map((b) => b.textContent);
+    expect(names).toEqual(['지난 데이터 정리', '최적화', '전체 삭제']);
+  });
+
+  it('placesReceiveControlInGroupOneWhenReceivingAndGroupThreeWhenPaused', async () => {
+    const log = mockToggleApi(false, 'ok');
+    renderSection();
+    const pauseButton = await screen.findByRole('button', { name: '수신 일시정지' });
+    const group1 = screen.getByRole('heading', { name: '① 수신 일시정지' }).closest('li') as HTMLElement;
+    expect(group1).toContainElement(pauseButton);
+    fireEvent.click(pauseButton);
+    await waitFor(() => expect(log.pauseCalls).toBe(1));
+    // 누른 묶음 h3 로 초점(UF-04).
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: '① 수신 일시정지' })),
+    );
+    expect(log.resumeCalls).toBe(0);
+  });
+
+  it('showsResumeOnlyInGroupThreeAndPausedPillInGroupOneWhenPaused', async () => {
+    mockToggleApi(true, 'ok');
+    renderSection();
+    const resume = await screen.findByRole('button', { name: '수신 재개' });
+    const group3 = screen.getByRole('heading', { name: '③ 수신 재개' }).closest('li') as HTMLElement;
+    const group1 = screen.getByRole('heading', { name: '① 수신 일시정지' }).closest('li') as HTMLElement;
+    expect(group3).toContainElement(resume);
+    expect(within(group1).queryByRole('button')).toBeNull();
+    // UXD-R35-23 「① 에는 알약 「수신 일시정지 중」만 남는다」 · MD-R35-19 ③ 안내 문장 「싣지 않음」(RW-R35-1-d).
+    expect(within(group1).getByText('수신 일시정지 중')).toBeInTheDocument();
+    expect(within(group3).queryByText(/다시 켜/)).toBeNull();
+  });
+
+  it('opensInlineConfirmGroupNamedByQuestionWithFocusOnCancel', () => {
+    mockApi('ok');
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: '최적화' }));
+    const group = screen.getByRole('group', {
+      name: '데이터는 그대로 두고 파일 조각만 정리할까요? 라이브 적재 중이면 일부만 회수될 수 있어요.',
+    });
+    expect(document.activeElement).toBe(within(group).getByRole('button', { name: '취소' }));
+    fireEvent.click(within(group).getByRole('button', { name: '취소' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '최적화' }));
+  });
+
+  it('keepsFocusInsidePurgeDialogWhenCleanupFinishesMeanwhile', async () => {
+    let resolveCleanup: ((r: Response) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/v1/maintenance/status')) {
+        return Promise.resolve(jsonResponse({ paused: false, pausedAt: null, sqliteBusyEncountered: 0, sqliteBusyDropped: 0, traceSummaryDeferred: 0, dbSizeBytes: 0, freePageBytes: 0, optimizeAdvised: false }));
+      }
+      if (init?.method === 'POST' && url.includes('/v1/maintenance/cleanup')) {
+        return new Promise<Response>((resolve) => {
+          resolveCleanup = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse({}, 200));
+    });
+    renderSection();
+    fireEvent.click(screen.getByRole('button', { name: '지난 데이터 정리' }));
+    fireEvent.click(screen.getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(resolveCleanup).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: '전체 삭제' }));
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    resolveCleanup?.(jsonResponse({ deletedTraces: 1, freedBytes: 0, dbSizeBytes: 0 }));
+    await screen.findByText(/지난 데이터를 정리했어요/);
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+});

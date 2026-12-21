@@ -36,6 +36,8 @@ import { serverUrlProblemLikeServer } from '../lib/javaUriHost';
 import { Stepper } from '../components/Stepper';
 import { Toggle } from '../components/Toggle';
 import { Modal } from '../components/Modal';
+import { useOverflowTabStop } from '../hooks/useOverflowTabStop';
+import { LIGHT_FOCUS_RING } from '../lib/constants';
 import { useToast } from '../components/useToast';
 
 const STEPS = ['Server URL', 'Service Name', 'Capture Options', 'JVM 옵션'] as const;
@@ -84,6 +86,8 @@ export function Setup(): ReactNode {
   // skip confirm 모달.
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
   const skipCancelRef = useRef<HTMLButtonElement | null>(null);
+  // [R35 · SB-R35-10] 본문 그릇 — 단계를 바꾸면 맨 위로(지금까지는 위치를 만지는 코드 0 · 개발 진입 때 확인).
+  const mainRef = useRef<HTMLElement | null>(null);
   const completeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   // [R27/FR-27-10] 서버가 400 으로 거절한 이유 — 입력 가까이 시간 제한 없는 한 줄(UXD-18 · UC-08).
@@ -308,6 +312,10 @@ export function Setup(): ReactNode {
     serviceNameError === null &&
     jvmOption !== '';
 
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [step]);
+
   return (
     <div className="flex h-full flex-col bg-stone-50">
       {/* 헤더 — wizard 전용 (Dashboard 컨트롤 안 노출, 좌측 메뉴는 보임 + 우상단 건너뛰기). */}
@@ -342,8 +350,10 @@ export function Setup(): ReactNode {
       </header>
 
       {/* 본문 */}
-      <main className="flex-1 overflow-auto px-6 py-8">
+      <main ref={mainRef} className="flex-1 overflow-auto px-6 py-8">
         <div className="mx-auto max-w-2xl space-y-8">
+          {/* [R35 · UXD-R35-17 · UC-R35-01 · 곁들임 :236] 낭독 전용 h1 — 보이는 제목은 더하지 않는다. */}
+          <h1 className="sr-only">Setup</h1>
           {/* Stepper */}
           <div className="px-2">
             <Stepper current={step} steps={STEPS as unknown as string[]} />
@@ -441,6 +451,28 @@ export function Setup(): ReactNode {
         onClose={closeSkipModal}
         title="Setup 건너뛰기"
         initialFocusRef={skipCancelRef}
+        // [R35 · DD-R35-13] 단추 줄 = footer(오른쪽 정렬 · [취소] → 실행).
+        footer={
+          <>
+            <button
+              ref={skipCancelRef}
+              type="button"
+              onClick={() => setSkipConfirmOpen(false)}
+              disabled={isCompleting}
+              className={`h-11 rounded-md border border-stone-300 bg-white px-4 text-sm text-stone-900 hover:bg-stone-50 disabled:opacity-50 ${LIGHT_FOCUS_RING}`}
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              onClick={handleSkipConfirm}
+              disabled={isCompleting}
+              className={`h-11 rounded-md bg-stone-900 px-4 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50 ${LIGHT_FOCUS_RING}`}
+            >
+              건너뛰기
+            </button>
+          </>
+        }
       >
         <p>
           Setup 을 건너뛰시겠어요? <code className="font-mono text-stone-900">docs/setup.md</code>{' '}
@@ -452,25 +484,6 @@ export function Setup(): ReactNode {
             서버가 거절한 이유: {rejectReason.text}
           </p>
         )}
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            ref={skipCancelRef}
-            type="button"
-            onClick={() => setSkipConfirmOpen(false)}
-            disabled={isCompleting}
-            className="rounded-md border border-stone-200 bg-white px-4 py-2 text-sm text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-          >
-            취소
-          </button>
-          <button
-            type="button"
-            onClick={handleSkipConfirm}
-            disabled={isCompleting}
-            className="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50"
-          >
-            건너뛰기
-          </button>
-        </div>
       </Modal>
     </div>
   );
@@ -563,7 +576,7 @@ function Step2({ value, onChange, onBlur, error, onEnter }: Step2Props): ReactNo
           하나를 빼고 둘만 남겼다 — 공개 화면에 남의 배포 이름이 보일 이유가 없다.
           D-H10-06 의 나머지 문면(해요체 1차 안내 · 이 줄의 앞머리)은 그대로다.
           ★일괄 치환 금지 — 다른 파일의 같은 이름은 그 파일을 여는 라운드가 처리한다. */}
-      <p className="text-xs text-stone-400">
+      <p className="text-xs text-stone-500">
         영문/숫자/하이픈/언더스코어. 예: my-api, order-service
       </p>
       {/* [R29/AC-R29-21 · UXD-R29-15] 칸 오류 글자 = 진한 짝 토큰(흰 바탕 5.47:1). 위 안내 두 줄(D-H10-06 구역)은 그대로. */}
@@ -641,6 +654,13 @@ function Step4({
   agentJarPath,
   agentJarLoading,
 }: Step4Props): ReactNode {
+  // [R35 · SB-R35-07] 스니펫 상자 — 넘칠 때만 탭 정지 · 실행 환경 탭을 바꾸면 맨 위.
+  const snippetRef = useRef<HTMLElement | null>(null);
+  const snippetTabStop = useOverflowTabStop(snippetRef, '부착 스니펫 상자');
+  useEffect(() => {
+    if (snippetRef.current) snippetRef.current.scrollTop = 0;
+  }, [runEnv]);
+
   return (
     <div className="space-y-3">
       <h3 className="text-sm font-medium text-stone-900">실행 환경별 부착</h3>
@@ -679,6 +699,8 @@ function Step4({
       <div className="relative">
         {/* SH-14 — code 박스 select-all (clipboard 권한 거부 fallback). 멀티라인 보존. */}
         <code
+          ref={snippetRef}
+          {...snippetTabStop}
           className="block max-h-60 select-all overflow-auto whitespace-pre-wrap break-all rounded-md bg-stone-900 p-4 pr-20 font-mono text-xs leading-relaxed text-stone-50"
           aria-label="부착 스니펫"
         >
@@ -720,7 +742,7 @@ function Step4({
         >
           <span aria-hidden="true">⬇</span> agent jar 다운로드
         </a>
-        <span className="text-xs text-stone-400">
+        <span className="text-xs text-stone-500">
           이 server 가 다른 장비에 있으면 받아서 대상 앱 장비로 옮긴 뒤, 위 경로 대신 받은
           파일 경로로 <code className="font-mono">-javaagent</code> 를 지정해 주세요
         </span>
@@ -729,7 +751,7 @@ function Step4({
       {/* [R10] AC-05-11 (D-H10-01 비협상) — path=null fallback 경고 (NFR-02 + V-USER-H1 해요체). */}
       {/* agentJarLoading 시에는 표시 안 함 (false positive 회피). */}
       {!agentJarLoading && agentJarPath === null && (
-        <p className="text-xs text-stone-400 mt-2">
+        <p className="text-xs text-stone-500 mt-2">
           agent jar 자동 추출 안 됨 — server 재빌드 후 다시 시도해 주세요
         </p>
       )}

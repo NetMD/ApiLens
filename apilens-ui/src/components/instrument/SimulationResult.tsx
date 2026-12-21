@@ -21,6 +21,7 @@ import type { InstrumentSummary, SimulationResponse } from '../../types/api';
 import { ORPHAN_SEVERE_RATIO, ORPHAN_WARN_RATIO } from '../../lib/instrumentThresholds';
 import { formatBytes, formatRatioPercent } from '../../lib/format';
 import { formatAnalysisWindow } from '../../lib/time';
+import { CautionBox } from '../CautionBox';
 
 interface Props {
   /** 순위 응답의 구간 총계 = **바꾸기 전** 기준값. `12% → 83%` 를 보이려면 필요하다. */
@@ -63,17 +64,15 @@ export function SimulationResult({
         <div className="space-y-2">
           {/* 약한 경고 (C-13) — 제목 단어 `주의` · amber 틴트 · 확인 절차 없음 */}
           {warnOrphan && !severeOrphan && (
-            <div
-              role="status"
-              className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
-            >
+            // [R35 · UXD-R35-31 ⓓ · UXD-R35-08] 약한 경고 = 「주의」 한 벌.
+            <CautionBox variant="box" role="status" className="text-sm">
               <p>
                 <span aria-hidden>⚠ </span>
                 {/* T-40 */}
                 주의 — 빼고 나면 span 이 하나뿐인 trace 가 약 {orphanPercent} 가 돼요. 목록에서
                 흐름을 따라가기 어려워져요.
               </p>
-            </div>
+            </CautionBox>
           )}
 
           {/* 강한 경고 (C-14) — 제목 단어 `경고` · 흰 배경 + 빨강 4면 테두리 · 확인 한 단계 */}
@@ -105,7 +104,8 @@ export function SimulationResult({
 
           {/* 조상 제외 경고 (C-28) — 실제로 조각이 늘었을 때만. 항상 뜨면 배경 소음이 된다. */}
           {ancestorFragmented && (
-            <p role="status" className="text-xs text-amber-900">
+            // [R35 · UXD-R35-08 보충 D] 글자만 쓰는 자리도 caution-fg(흰 바탕 위 10.6).
+            <p role="status" className="text-xs text-caution-fg">
               {/* T-47 */}
               이 대상의 조상을 함께 빼면 아래 호출이 새 시작점이 돼요
             </p>

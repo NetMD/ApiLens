@@ -156,7 +156,8 @@ export function ExcludeListEditor({
               className="flex items-center justify-between gap-2 rounded border border-stone-200 bg-stone-50 px-2 py-1"
             >
               {/* T-12 — FQCN 전체 표시, 넘치면 말줄임 + title 호버 복원. 저장 값은 항상 전체 이름. */}
-              <span title={item} className="min-w-0 truncate font-mono text-xs text-stone-900">
+              {/* [R35 · UXD-R35-31 ⓙ] 이름을 자르지 않고 줄바꿈 — 120자 클래스 이름도 다 보인다(title 은 남김). */}
+              <span title={item} className="min-w-0 font-mono text-xs text-stone-900 [overflow-wrap:anywhere]">
                 {item}
               </span>
               <button

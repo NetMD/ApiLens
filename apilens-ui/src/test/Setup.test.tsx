@@ -199,7 +199,7 @@ describe('Setup wizard — [R10] 회수 검증', () => {
 
     // happy-dom 의 navigator.clipboard 대신 이 시험이 쓰는 대역을 끼운다.
     // vi.restoreAllMocks() 는 defineProperty 로 바꾼 속성을 되돌리지 않으므로 finally 에서 직접 되돌린다.
-    const writeText = vi.fn(() => Promise.resolve());
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },

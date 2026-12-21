@@ -52,7 +52,7 @@ export function AxisDirectiveSelect({
   return (
     <fieldset disabled={disabled} className="space-y-1.5">
       <legend className="text-sm font-medium text-stone-900">
-        {label} <span className="font-normal lowercase text-stone-400">({axisKey})</span>
+        {label} <span className="font-normal lowercase text-stone-500">({axisKey})</span>
       </legend>
       <p className="text-xs text-stone-500">{direction}</p>
       <div className="inline-flex flex-wrap rounded-md border border-stone-200 bg-white p-0.5">

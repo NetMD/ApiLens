@@ -31,6 +31,7 @@ import type { SortAxis, WindowHours } from '../../lib/instrumentThresholds';
 import { classPackage, formatBytes } from '../../lib/format';
 import { formatAnalysisWindow } from '../../lib/time';
 import { ErrorState } from '../ErrorState';
+import { CautionBox } from '../CautionBox';
 import { LoadingSkeleton } from '../LoadingSkeleton';
 import { InstrumentRankTable } from './InstrumentRankTable';
 import { SimulationResult } from './SimulationResult';
@@ -98,6 +99,7 @@ export function InstrumentAnalysis({ service, onBack }: Props): ReactNode {
     runSimulation,
     resetSimulation,
     cancel,
+    resetAll,
   } = useInstrumentAnalysis(service.name);
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set<string>());
@@ -122,11 +124,52 @@ export function InstrumentAnalysis({ service, onBack }: Props): ReactNode {
     return () => window.clearInterval(id);
   }, [isAnalyzing]);
 
+  // [R35 · DD-R35-17 · UF-R35-10 · 정정 DVS-R35-13] 다시 분석 뒤 초점 = h1. 훅(useInstrumentAnalysis)은 무접촉 —
+  //   「보낸 순번 ↔ 처리한 순번」 깃발을 이 화면이 지닌다. 처음 결과(순번 0 → 1)는 h1 이 이미 초점이라 옮기지 않는다.
+  //   두 번 눌러 앞 응답이 늦게 오면 훅이 앞 요청을 거두므로 결과는 마지막 것 하나다 — 그 결과에서 한 번만 옮긴다.
+  const sentSeqRef = useRef(0);
+  const handledSeqRef = useRef(0);
+  const cancelledRef = useRef(false);
+  const handleRunAnalysis = (): void => {
+    sentSeqRef.current += 1;
+    runAnalysis();
+  };
+  const handleCancel = (): void => {
+    // [취소] = 진행 중이면 끊고, 결과가 있으면 비워 [분석 실행] 을 누르기 전으로 되돌린다.
+    //   취소 단추가 사라지므로 초점은 h1 로 — 진행 중이면 끝난 뒤 아래 효과가, 아니면 바로 옮긴다.
+    //   순번도 처음으로 — 되돌린 뒤 첫 결과는 「처음 결과」라 초점을 옮기지 않는다.
+    sentSeqRef.current = 0;
+    handledSeqRef.current = 0;
+    if (isAnalyzing || isSimulating) {
+      cancelledRef.current = true;
+    } else {
+      headingRef.current?.focus();
+    }
+    resetAll();
+  };
+
   // 새 순위 결과가 오면 이전 선택·확인 표시는 다른 결과의 것이라 비운다.
   useEffect(() => {
     setSelected(new Set<string>());
     setAcknowledged(false);
   }, [analysis]);
+
+  // [R35 · LP-R35-06] 다시 분석이 끝나면(진행 중 → 끝) 그 순번을 한 번 처리한다. 결과 객체가 바뀐 때가 아니라
+  //   「끝남」에 건다 — 같은 내용이 다시 오면 react-query 가 같은 객체를 돌려줘 결과 효과가 안 돈다(시험으로 찾음).
+  //   버리는 조건 = 실패 · 취소 · 결과 없음 — 실패는 실패 상자가 받고(초점 0) 취소는 아래 효과가 h1 로 받는다.
+  useEffect(() => {
+    if (isAnalyzing || sentSeqRef.current <= 1 || handledSeqRef.current === sentSeqRef.current) return;
+    handledSeqRef.current = sentSeqRef.current;
+    if (cancelledRef.current || analysisError != null || analysis === undefined) return;
+    headingRef.current?.focus();
+  }, [isAnalyzing, analysis, analysisError]);
+
+  useEffect(() => {
+    if (isAnalyzing || isSimulating || !cancelledRef.current) return;
+    cancelledRef.current = false;
+    const active = document.activeElement;
+    if (active === document.body || active === null) headingRef.current?.focus();
+  }, [isAnalyzing, isSimulating]);
 
   const items: InstrumentClassStat[] = useMemo(() => analysis?.items ?? [], [analysis]);
   const hasResult = analysis !== undefined;
@@ -236,7 +279,7 @@ export function InstrumentAnalysis({ service, onBack }: Props): ReactNode {
           <h1
             ref={headingRef}
             tabIndex={-1}
-            className="text-lg font-medium text-stone-900 outline-none"
+            className="rounded-sm text-lg font-medium text-stone-900 focus:outline-3 focus:outline-offset-2 focus:outline-stone-900"
           >
             {/* T-09 */}
             {service.name} 계측 분석
@@ -255,25 +298,20 @@ export function InstrumentAnalysis({ service, onBack }: Props): ReactNode {
       </div>
 
       {/* ── 블록 A · agent 버전 알림 (둘이 동시에 뜨지 않는다) ── */}
+      {/* [R35 · UXD-R35-31 ⓓ · UXD-R35-08] 알림 둘 = 「주의」 한 벌(CautionBox). 「⚠」 글자는 그대로. */}
       {support === 'UNSUPPORTED' && (
-        <div
-          role="status"
-          className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
-        >
+        <CautionBox variant="box" role="status" className="text-sm">
           {/* T-48 */}
           <span aria-hidden>⚠ </span>이 서비스의 agent 는 계측 제외 옵션을 아직 몰라요. agent 를 올린
           뒤에 적용해 주세요.
-        </div>
+        </CautionBox>
       )}
       {support === 'UNKNOWN' && (
-        <div
-          role="status"
-          className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
-        >
+        <CautionBox variant="box" role="status" className="text-sm">
           {/* T-49 — 확인하지 못한 것을 "미달" 로 단정하지 않는다. */}
           <span aria-hidden>⚠ </span>이 서비스의 agent 버전을 확인하지 못했어요. agent 를 다시
           시작하면 확인돼요.
-        </div>
+        </CautionBox>
       )}
 
       {/* ── 블록 B · 실행 ── */}
@@ -312,7 +350,7 @@ export function InstrumentAnalysis({ service, onBack }: Props): ReactNode {
             {/* T-10 / T-11 / T-13 — 진행 중에는 경과 초를 보여 준다. */}
             <button
               type="button"
-              onClick={runAnalysis}
+              onClick={handleRunAnalysis}
               disabled={isBusy}
               className="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50"
             >
@@ -322,15 +360,16 @@ export function InstrumentAnalysis({ service, onBack }: Props): ReactNode {
                   ? '다시 분석'
                   : '분석 실행'}
             </button>
-            {/* T-12 · C-05 — 진행 중이면 항상 누를 수 있다. */}
-            <button
-              type="button"
-              onClick={cancel}
-              disabled={!isBusy}
-              className="rounded-md border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-            >
-              취소
-            </button>
+            {/* T-12 · C-05 — [분석 실행] 을 누른 뒤에만 보인다(진행 중 · 결과 있음). 누르면 실행 전으로 되돌린다. */}
+            {(isBusy || hasResult) && (
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="rounded-md border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-900 hover:bg-stone-50"
+              >
+                취소
+              </button>
+            )}
           </div>
         </div>
 

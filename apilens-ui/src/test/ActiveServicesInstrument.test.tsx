@@ -12,7 +12,7 @@
 //   returnsToListFromAnalysisScreen         — [← Services 목록] 로 목록 복귀
 // 반대 방향 lock-in 동사(hides*/rejects*/denies*) 0건.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import type { ReactNode } from 'react';
@@ -161,5 +161,60 @@ describe('Services 목록 — agent 버전 컬럼 + 계측 분석 전환', () =>
 
     expect(screen.getByTestId('loc')).toHaveTextContent('/services');
     expect(await screen.findByRole('heading', { name: 'Services' })).toBeInTheDocument();
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// [R35 · TE-7 · DD-R35-15 · UF-R35-03 · LP-R35-01 (가)] 삭제 뒤 초점 — 다음 행 → 앞 행 → h1.
+
+function mockDeletable(names: string[]): void {
+  let current = [...names];
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('/v1/maintenance/status')) {
+      return Promise.resolve(jsonResponse({ paused: false, pausedAt: null, sqliteBusyEncountered: 0, sqliteBusyDropped: 0, traceSummaryDeferred: 0, dbSizeBytes: 1, freePageBytes: 0, optimizeAdvised: false }));
+    }
+    if ((init?.method ?? 'GET') === 'DELETE') {
+      current = current.filter((n) => !url.includes(`/${encodeURIComponent(n)}`));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    if (url.includes('/v1/services')) {
+      return Promise.resolve(
+        jsonResponse({ services: current.map((name) => ({ ...SERVICES[0], name })) }),
+      );
+    }
+    return Promise.resolve(jsonResponse({ error: 'unexpected' }, 500));
+  });
+}
+
+async function deleteViaDialog(name: string): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: `${name} 삭제` }));
+  fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+  await waitFor(() => expect(screen.queryByText(name)).toBe(null));
+}
+
+describe('ActiveServices — 삭제 뒤 초점', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('focusesNextRowAfterDeletingMiddleRow — 가운데 삭제 → 다음 행', async () => {
+    mockDeletable(['one-api', 'two-api', 'three-api']);
+    renderPage();
+    await deleteViaDialog('two-api');
+    await waitFor(() => expect(screen.getByText('three-api').closest('tr')).toHaveFocus());
+  });
+
+  it('focusesPreviousRowAfterDeletingLastRow — 마지막 삭제 → 앞 행', async () => {
+    mockDeletable(['one-api', 'two-api', 'three-api']);
+    renderPage();
+    await deleteViaDialog('three-api');
+    await waitFor(() => expect(screen.getByText('two-api').closest('tr')).toHaveFocus());
+  });
+
+  it('focusesHeadingAfterDeletingOnlyRow — 하나뿐인 행 삭제 → h1', async () => {
+    mockDeletable(['one-api']);
+    renderPage();
+    await deleteViaDialog('one-api');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Services' })).toHaveFocus());
   });
 });

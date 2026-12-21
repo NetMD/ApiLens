@@ -9,14 +9,19 @@
 //   - 바이트 포맷 → lib/format.ts formatBytes (freedBytes 를 MB/GB 로 표시).
 //   - BE 본문 노출 0 원칙 → 에러 시 고정 문구 토스트 (RetentionSection E-01 / AddRuleModal 동일).
 //
-// 확인 단계:
-//   ① 지난 데이터 정리 — 인라인 2단계 확인 (버튼 클릭 → [확인]/[취소] 노출).
-//   ② 전체 삭제 — destructive 강조(빨강) + 강한 확인: Modal 로 "정말 모든 로그를 삭제할까요?
-//      되돌릴 수 없어요" 노출 후에만 실행 (의도치 않은 Enter 방지 위해 첫 focus = 취소).
-import { useRef, useState } from 'react';
+// 확인 단계 (R35 · DD-R35-12 — 권하는 순서 ① 수신 일시정지 → ② 정리 → ③ 수신 재개 · 강제 아님):
+//   지난 데이터 정리 · 최적화 — 제자리 확인 상자(InlineConfirm · 물음 글이 앞 · 첫 초점 = 취소).
+//   전체 삭제 — destructive 강조(빨강) + 강한 확인: Modal 로 "정말 모든 로그를 삭제할까요?
+//      되돌릴 수 없어요" 노출 후에만 실행 (의도치 않은 Enter 방지 위해 첫 focus = 취소 · 단추는 footer).
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Modal } from '../Modal';
+import { InlineConfirm } from '../InlineConfirm';
+import { CautionBox } from '../CautionBox';
+import { SectionHeading } from '../SectionHeading';
+import { LIGHT_FOCUS_RING, SETTINGS_SECTION_IDS } from '../../lib/constants';
+import { canReceiveFocus } from '../../hooks/useFocusTrap';
 import {
   runRetentionCleanup,
   purgeAllData,
@@ -28,6 +33,10 @@ import type { MaintenanceResult } from '../../types/api';
 import { formatBytes } from '../../lib/format';
 import { useToast } from '../useToast';
 import { useMaintenanceStatus } from '../../hooks/useMaintenanceStatus';
+
+const SECONDARY_BUTTON = `h-11 shrink-0 rounded-md border border-stone-200 bg-white px-4 text-sm font-medium text-stone-900 hover:bg-stone-50 disabled:opacity-50 ${LIGHT_FOCUS_RING}`;
+const PRIMARY_BUTTON = `h-11 rounded-md bg-stone-900 px-4 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50 ${LIGHT_FOCUS_RING}`;
+const GROUP_HEADING = 'text-sm font-semibold text-stone-900 focus:outline-3 focus:outline-offset-2 focus:outline-stone-900';
 
 export function DataManagementSection(): ReactNode {
   const queryClient = useQueryClient();
@@ -55,6 +64,16 @@ export function DataManagementSection(): ReactNode {
   const [confirmingOptimize, setConfirmingOptimize] = useState(false);
   // 모달 첫 focus = 취소 버튼 (SH-09 — 의도치 않은 Enter 로 전체 삭제 방지).
   const cancelPurgeRef = useRef<HTMLButtonElement | null>(null);
+  // [R35] 초점 자리 — 제자리 확인 상자(연 단추 · 취소) · 묶음 h3(일시정지/재개 성공 뒤 · UF-04).
+  const cleanupOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const cleanupCancelRef = useRef<HTMLButtonElement | null>(null);
+  const optimizeOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const optimizeCancelRef = useRef<HTMLButtonElement | null>(null);
+  const purgeOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const pauseHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const resumeHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  // 전체 삭제 실패 → 창이 닫힌다. 닫힐 때는 연 단추가 아직 잠겨 있을 수 있어 「풀린 뒤」 연 단추로 초점을 준다.
+  const [purgeFailed, setPurgeFailed] = useState(false);
 
   // 성공 후 무효화: ['settings'] (마지막 cleanup 시각/보관 설정), ['traces'] (목록), ['services']
   // (24시간 trace 수/health). prefix 매칭이라 ['traces', {...}] / ['services', 'detailed'] 모두 포함.
@@ -94,6 +113,7 @@ export function DataManagementSection(): ReactNode {
     },
     onError: () => {
       setPurgeModalOpen(false);
+      setPurgeFailed(true);
       toast.error('삭제에 실패했어요. 잠시 후 다시 시도해 주세요.');
     },
   });
@@ -139,6 +159,8 @@ export function DataManagementSection(): ReactNode {
     onSuccess: () => {
       // [Phase R15] AC-B2-2 — 상태 변경 후 ['maintenance','status'] 무효화 → 배너·배지·Dashboard 즉시 동기화.
       void queryClient.invalidateQueries({ queryKey: ['maintenance', 'status'] });
+      // [R35 · UF-04] 누른 단추는 상태가 바뀌면 다른 묶음으로 옮겨 가므로 누른 묶음 h3 로 초점을 둔다.
+      (paused ? resumeHeadingRef : pauseHeadingRef).current?.focus();
       // T-06(재개) / T-07(일시정지) — 사용자 자연어 + 존댓말.
       toast.success(
         paused
@@ -161,14 +183,37 @@ export function DataManagementSection(): ReactNode {
   const purgeButtonDisabled = purge.isPending || optimize.isPending;
 
   // pending 중 닫기/취소 차단 (AddRuleModal handleClose 전례).
+  // 받는 자리(S-365): 조건 = 실패 깃발 · 다른 흐름에서 참 아님 · 받음 = 연 단추(잠김 풀린 뒤).
+  useEffect(() => {
+    if (!purgeFailed || purgeButtonDisabled) return;
+    setPurgeFailed(false);
+    if (canReceiveFocus(purgeOpenerRef.current)) purgeOpenerRef.current?.focus();
+  }, [purgeFailed, purgeButtonDisabled]);
+
   const handleClosePurgeModal = (): void => {
     if (purge.isPending) return;
     setPurgeModalOpen(false);
   };
 
+  // [R35 · DD-R35-12] 수신 일시정지/재개 단추 — 파일 안 조각 함수 하나. 그리는 자리는 둘(① 또는 ③)이지만
+  // 잠금 식 줄은 이 한 줄뿐이다(G-R35-05 = 10 유지 · ⑥ 표). 수신 중이면 ① 에, 멈춰 있으면 ③ 에 그린다.
+  // [CM-R35-06] 색은 neutral stone(red 미사용 — 되돌릴 수 있는 일시정지).
+  const pauseControl = (
+    <button
+      type="button"
+      onClick={() => pauseToggle.mutate()}
+      // [Phase R15] AC-B2-1(§7.1) — pauseToggle/cleanup/purge/optimize 중 하나라도 pending 이면 잠금.
+      disabled={pauseToggleDisabled}
+      className={SECONDARY_BUTTON}
+    >
+      {/* T-05(pending) / T-04(재개, paused=true) / T-03(일시정지, paused=false) */}
+      {pauseToggle.isPending ? '처리 중…' : paused ? '수신 재개' : '수신 일시정지'}
+    </button>
+  );
+
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-6">
-      <h2 className="text-base font-medium text-stone-900">데이터 관리</h2>
+      <SectionHeading id={SETTINGS_SECTION_IDS.data}>데이터 관리</SectionHeading>
 
       <div className="mt-4 space-y-4">
         <p className="text-xs text-stone-500">
@@ -176,309 +221,302 @@ export function DataManagementSection(): ReactNode {
           되돌릴 수 없어요.
         </p>
 
-        {/* [R21/AC-03-1] 적재 상태 — SQLITE_BUSY 카운터 2종 (읽기 전용 구획 — 컨트롤 0).
-            위치 = 소개 문단 아래·① 지난 데이터 정리 위 (UX §4.7 — 정리하러 온 운영자가
-            "지금 적재가 경합 중인가" 를 동작 전에 본다). 단위가 서로 다름을 라벨이 밝힌다 —
-            encountered 는 횟수, dropped 는 청크 수 (같은 "건" 으로 뭉개면 100배 오독 — T-15). */}
-        <div className="flex flex-col gap-2 border-t border-stone-200 pt-4">
-          {/* U-41 */}
-          <p className="text-sm font-medium text-stone-900">적재 상태</p>
-          <dl className="space-y-1">
-            <div className="flex items-baseline justify-between gap-4">
-              {/* T-15 */}
-              <dt className="text-xs text-stone-500">적재 중 잠금 경합 (SQLITE_BUSY)</dt>
-              {/* T-17 — 0 은 "(정상)" 병기 (결핍 어휘 금지 — 불변식 12). 값은 toLocaleString. */}
-              <dd className="font-mono text-sm text-stone-900">
-                {sqliteBusyEncountered === 0 ? (
-                  <>
-                    0회 <span className="font-sans text-xs text-stone-500">(정상)</span>
-                  </>
-                ) : (
-                  `${sqliteBusyEncountered.toLocaleString()}회`
-                )}
-              </dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-4">
-              {/* T-15 */}
-              <dt className="text-xs text-stone-500">경합으로 저장하지 못한 청크</dt>
-              <dd className="font-mono text-sm text-stone-900">
-                {sqliteBusyDropped === 0 ? (
-                  <>
-                    0개 <span className="font-sans text-xs text-stone-500">(정상)</span>
-                  </>
-                ) : (
-                  `${sqliteBusyDropped.toLocaleString()}개`
-                )}
-              </dd>
-            </div>
-            {/* [Phase T / R23] AC-06-2 (T-R23-01/02/03) — 세 번째 줄: 요약을 저장하지 못한 흐름.
-                왜 여기인가: 인메모리 카운터라 아래 도움말("재시작하면 0부터 다시 세요")이 그대로 참이다.
-                위 두 줄만 있으면 흐름이 통째로 사라진 밤에도 화면이 "경합은 있었지만 유실은 없다" 로
-                읽혀서 거짓 안심을 준다 — 세 번째 줄이 그 자리를 메운다(설계 §2.5-A · 사용자 명시 비협상 결정).
-                단위는 위 두 줄과 또 다르다 — 횟수 / 청크 수 / 흐름 수(건). 라벨이 그것을 밝힌다(T-15 선례). */}
-            <div className="flex items-baseline justify-between gap-4">
-              {/* T-R23-01 */}
-              <dt className="text-xs text-stone-500">요약을 저장하지 못한 흐름</dt>
-              {/* T-R23-02/03 — 0 은 "(정상)" 병기, 0 이 아니면 병기 없음 (결핍 어휘 금지 — 불변식 12). */}
-              <dd className="font-mono text-sm text-stone-900">
-                {traceSummaryDeferred === 0 ? (
-                  <>
-                    0건 <span className="font-sans text-xs text-stone-500">(정상)</span>
-                  </>
-                ) : (
-                  `${traceSummaryDeferred.toLocaleString()}건`
-                )}
-              </dd>
-            </div>
-          </dl>
-          {/* T-16 — 리셋 안내 (1차 출처 = BE MaintenanceStatusResponse javadoc "재시작 시 0"). */}
-          <p className="text-xs text-stone-500">
-            서버 메모리에만 있는 숫자라 서버를 재시작하면 0부터 다시 세요 — 재시작 후 0 은
-            정상이에요. 청크 1개 ≈ 500 span 이에요.
-          </p>
-        </div>
-
-        {/* [Phase T / R23] AC-07-2 (T-R23-04~08) — 「디스크 사용량」 별도 구획 신설 (읽기 전용 — 컨트롤 0).
-            ★★ 위 「적재 상태」와 합치지 않습니다. 사용자 명시 비협상 결정(설계 §2.5-A / §8.2).
-            사유: 위 구획 도움말은 "서버 메모리에만 있는 숫자라 재시작하면 0부터 다시 센다" 인데,
-            이 두 값은 DB 파일에서 바로 읽는 값이라 재시작해도 0 이 되지 않습니다. 같은 구획에 넣으면
-            그 도움말이 이 두 줄에 대해 거짓이 되고, 이 라운드가 없애려는 「거짓 안심」을 새로 심습니다.
-            골격은 위 구획과 같은 형태(위 경계선 + 제목 + 목록)를 그대로 씁니다.
-            순서 = 「적재 상태」 → 「디스크 사용량」 → ① 지난 데이터 정리 (정리 동작 전에 보는 값이라).
-            표기는 lib/format.ts 의 formatBytes 재사용 — 새 바이트 표기 함수 0 (T-R23-07). */}
-        <div className="flex flex-col gap-2 border-t border-stone-200 pt-4">
-          {/* T-R23-04 */}
-          <p className="text-sm font-medium text-stone-900">디스크 사용량</p>
-          <dl className="space-y-1">
-            <div className="flex items-baseline justify-between gap-4">
-              {/* T-R23-05 */}
-              <dt className="text-xs text-stone-500">DB 크기</dt>
-              <dd className="font-mono text-sm text-stone-900">{formatBytes(dbSizeBytes)}</dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-4">
-              {/* T-R23-06 */}
-              <dt className="text-xs text-stone-500">회수 가능한 빈 공간</dt>
-              {/* 0 이어도 결함이 아닙니다 — 전체 삭제 + 최적화 직후에는 정상값입니다(2026-08-13 운영 실측).
-                  그래서 여기에는 결핍 어휘를 붙이지 않고 값만 그대로 보여 줍니다. */}
-              <dd className="font-mono text-sm text-stone-900">{formatBytes(freePageBytes)}</dd>
-            </div>
-          </dl>
-          {/* T-R23-08 — 이 구획 전용 도움말. 위 구획 도움말과 갈라져야 하는 바로 그 문장입니다. */}
-          <p className="text-xs text-stone-500">
-            DB 파일에서 바로 읽는 값이라 서버를 재시작해도 그대로예요. 빈 공간은 새로 쌓이는
-            데이터가 다시 채우기 때문에 낮 동안 줄어들어요 — 0 이어도 정상이에요.
-          </p>
-        </div>
-
-        {/* ① 지난 데이터 정리 — cleanup 엔드포인트. 인라인 2단계 확인. */}
-        <div className="flex flex-col gap-2 border-t border-stone-200 pt-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-stone-900">지난 데이터 정리</p>
-              <p className="mt-1 text-xs text-stone-500">
-                보관 기간이 지난 trace 를 지금 즉시 삭제해요.
-              </p>
-            </div>
-            {confirmingCleanup ? (
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => cleanup.mutate()}
-                  // [Phase K] (US-07, planner §8.2): || optimize.isPending 역동기화 (전체락 충돌 회피).
-                  disabled={cleanupButtonDisabled}
-                  className="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50"
-                >
-                  {cleanup.isPending ? '정리 중…' : '확인'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmingCleanup(false)}
-                  disabled={cleanupButtonDisabled}
-                  className="rounded-md border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-                >
-                  취소
-                </button>
+        {/* [R35 · UX ⓖ] 읽기 전용 두 구획을 넓은 창에서 3:2 로 나란히. 합치지 않는다(R23 비협상 — 도움말이 서로 다름). */}
+        <div className="grid gap-4 border-t border-stone-200 pt-4 md:grid-cols-5">
+          {/* [R21/AC-03-1] 적재 상태 — SQLITE_BUSY 카운터 2종 + [R23] 요약을 저장하지 못한 흐름 (읽기 전용 — 컨트롤 0).
+              단위가 서로 다름을 라벨이 밝힌다 — 횟수 / 청크 수 / 흐름 수(건) (T-15). */}
+          <div className="flex flex-col gap-2 md:col-span-3">
+            {/* U-41 */}
+            <p className="text-sm font-medium text-stone-900">적재 상태</p>
+            <dl className="space-y-1">
+              <div className="flex items-baseline justify-between gap-4">
+                {/* T-15 */}
+                <dt className="text-xs text-stone-500">적재 중 잠금 경합 (SQLITE_BUSY)</dt>
+                {/* T-17 — 0 은 "(정상)" 병기 (결핍 어휘 금지 — 불변식 12). */}
+                <dd className="font-mono text-sm text-stone-900">
+                  {sqliteBusyEncountered === 0 ? (
+                    <>
+                      0회 <span className="font-sans text-xs text-stone-500">(정상)</span>
+                    </>
+                  ) : (
+                    `${sqliteBusyEncountered.toLocaleString()}회`
+                  )}
+                </dd>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmingCleanup(true)}
-                // [Phase K] (US-07, planner §8.2): || optimize.isPending 역동기화 (전체락 충돌 회피).
-                disabled={cleanupButtonDisabled}
-                className="shrink-0 rounded-md border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-              >
-                지난 데이터 정리
-              </button>
-            )}
-          </div>
-          {confirmingCleanup && (
-            <p className="text-xs text-stone-500">
-              보관 기간이 지난 trace 를 지금 삭제할까요? 되돌릴 수 없어요.
-            </p>
-          )}
-        </div>
-
-        {/* ② 전체 삭제 — purge 엔드포인트. destructive 강조 + 모달 강한 확인. */}
-        <div className="flex items-start justify-between gap-4 border-t border-stone-200 pt-4">
-          <div>
-            <p className="text-sm font-medium text-stone-900">전체 삭제</p>
-            {/* [R26/T-R26-25 ⓐ · 설계 §2-7 역방향 스캔 처분] 이번 라운드부터 [전체 삭제] 가
-                SQL 원문 표까지 비운다. 열거에 그 낱말을 안 더하면 **이 라운드가 만든 동작 때문에
-                화면이 거짓말**을 하게 된다. 낱말 하나만 더한다 — 나머지 문면은 그대로.
-                ★위 [지난 데이터 정리] 쪽 안내문은 일부러 안 고쳤다(설계 §2-7 처분). 그 문장은
-                  여전히 참이고, 거기에 회수를 덧붙이면 운영자가 몰라도 되는 내부 구조를
-                  화면에 끌어들인다. */}
-            <p className="mt-1 text-xs text-stone-500">
-              모든 로그(trace · span · payload · SQL 원문)를 삭제해요. 되돌릴 수 없어요.
-            </p>
-            {/* [Phase R15] AC-B6-1/T-10 — 유도(미강제): 수신 중이면 일시정지 권유 텍스트만. 버튼 disabled 아님(enabled 유지). 사용자 명시 비협상 결정(D06 정리 미강제). CLAUDE.md '아키텍처 핵심 원칙'. */}
-            {!paused && (
-              <p className="mt-1 text-xs text-stone-400">
-                먼저 수신을 일시정지하면 정리가 더 빠르고 안전해요.
-              </p>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setPurgeModalOpen(true)}
-            // [Phase K] (US-07, planner §8.2): || optimize.isPending 역동기화 (전체락 충돌 회피).
-            disabled={purgeButtonDisabled}
-            className="shrink-0 rounded-md bg-[var(--color-status-error)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-          >
-            전체 삭제
-          </button>
-        </div>
-
-        {/* [Phase K] (US-07, AC-07-1/AC-07-6) ③ 디스크 조각 정리(최적화) — optimize 엔드포인트.
-            cleanup 동형 인라인 2단계 확인. cleanup/purge 와 의미 차별: "삭제 없음" 명시 (T-C02 — purge 혼동 차단). */}
-        <div className="flex flex-col gap-2 border-t border-stone-200 pt-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              {/* T-C01 */}
-              <p className="text-sm font-medium text-stone-900">디스크 조각 정리(최적화)</p>
-              {/* T-C02 — "데이터를 삭제하지 않고" 명시로 purge 혼동 차단 (AC-07-6 의미 차별) */}
-              <p className="mt-1 text-xs text-stone-500">
-                데이터를 삭제하지 않고 파일 조각만 정리해 디스크 크기를 줄여요.
-              </p>
-            </div>
-            {confirmingOptimize ? (
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => optimize.mutate()}
-                  // C-C01 — optimize·cleanup·purge 상호 배타 (전체락 충돌 회피, planner §8.1).
-                  disabled={optimizeButtonDisabled}
-                  className="rounded-md bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700 disabled:opacity-50"
-                >
-                  {/* T-C04 */}
-                  {optimize.isPending ? '최적화 중…' : '확인'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmingOptimize(false)}
-                  disabled={optimizeButtonDisabled}
-                  className="rounded-md border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-                >
-                  취소
-                </button>
+              <div className="flex items-baseline justify-between gap-4">
+                <dt className="text-xs text-stone-500">경합으로 저장하지 못한 청크</dt>
+                <dd className="font-mono text-sm text-stone-900">
+                  {sqliteBusyDropped === 0 ? (
+                    <>
+                      0개 <span className="font-sans text-xs text-stone-500">(정상)</span>
+                    </>
+                  ) : (
+                    `${sqliteBusyDropped.toLocaleString()}개`
+                  )}
+                </dd>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmingOptimize(true)}
-                // C-C01 — optimize·cleanup·purge 상호 배타 (planner §8.1).
-                disabled={optimizeButtonDisabled}
-                className="shrink-0 rounded-md border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-              >
-                {/* T-C03 */}
-                최적화
-              </button>
-            )}
-          </div>
-          {/* [R28/UXD-27 · AC-28-05-10] [최적화] 권고 — 머리 줄 바로 뒤 형제 · 블록 전체 폭 · 두 문장(UC-R28-12 · 13 ⓐ).
-              자기 문장을 가진 요소다(「디스크 사용량」 도움말과 다른 요소) · 권고가 없으면 상자도 「권고 아님」 글자도 없다(C-11).
-              둘째 문장 = 기억 자리 메모리 · 한 밤 판정(설계 UQ-R28-08)에 맞는 ⓐ 갈래. 새 색 0(stone). */}
-          {optimizeAdvised && (
-            <div role="status" data-testid="optimize-advice" className="rounded-md bg-stone-100 px-3 py-2">
-              <p className="text-xs text-stone-900">
-                밤 정리 때 빈 공간이 많이 쌓여 있었어요. 저사용 시간대에 최적화를 실행해 주세요.
-              </p>
-              <p className="mt-1 text-xs text-stone-600">
-                서버를 다시 시작하면 다음 밤 정리 전까지는 이 안내가 나오지 않아요.
-              </p>
-            </div>
-          )}
-          {confirmingOptimize && (
-            // T-C05 — optimize 인라인 확인 안내
+              {/* [Phase T / R23] AC-06-2 (T-R23-01/02/03) — 흐름이 통째로 사라진 밤의 거짓 안심을 막는 셋째 줄. */}
+              <div className="flex items-baseline justify-between gap-4">
+                <dt className="text-xs text-stone-500">요약을 저장하지 못한 흐름</dt>
+                <dd className="font-mono text-sm text-stone-900">
+                  {traceSummaryDeferred === 0 ? (
+                    <>
+                      0건 <span className="font-sans text-xs text-stone-500">(정상)</span>
+                    </>
+                  ) : (
+                    `${traceSummaryDeferred.toLocaleString()}건`
+                  )}
+                </dd>
+              </div>
+            </dl>
+            {/* T-16 — 리셋 안내 (1차 출처 = BE MaintenanceStatusResponse javadoc "재시작 시 0"). */}
             <p className="text-xs text-stone-500">
-              데이터는 그대로 두고 파일 조각만 정리할까요? 라이브 적재 중이면 일부만 회수될 수 있어요.
+              서버 메모리에만 있는 숫자라 서버를 재시작하면 0부터 다시 세요 — 재시작 후 0 은
+              정상이에요. 청크 1개 ≈ 500 span 이에요.
             </p>
-          )}
-          {/* [Phase R15] AC-B6-1/T-10 — 유도(미강제): 수신 중이면 일시정지 권유 텍스트만. 버튼 disabled 아님(enabled 유지). 사용자 명시 비협상 결정(D06 정리 미강제). CLAUDE.md '아키텍처 핵심 원칙'. */}
-          {!paused && (
-            <p className="text-xs text-stone-400">
-              먼저 수신을 일시정지하면 정리가 더 빠르고 안전해요.
+          </div>
+
+          {/* [Phase T / R23] AC-07-2 (T-R23-04~08) — 「디스크 사용량」 별도 구획 (DB 파일에서 읽는 값 · 재시작해도 그대로). */}
+          <div className="flex flex-col gap-2 md:col-span-2">
+            {/* T-R23-04 */}
+            <p className="text-sm font-medium text-stone-900">디스크 사용량</p>
+            <dl className="space-y-1">
+              <div className="flex items-baseline justify-between gap-4">
+                <dt className="text-xs text-stone-500">DB 크기</dt>
+                <dd className="font-mono text-sm text-stone-900">{formatBytes(dbSizeBytes)}</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-4">
+                <dt className="text-xs text-stone-500">회수 가능한 빈 공간</dt>
+                {/* 0 이어도 결함이 아니다 — 결핍 어휘를 붙이지 않는다(2026-08-13 운영 실측). */}
+                <dd className="font-mono text-sm text-stone-900">{formatBytes(freePageBytes)}</dd>
+              </div>
+            </dl>
+            {/* T-R23-08 — 이 구획 전용 도움말. */}
+            <p className="text-xs text-stone-500">
+              DB 파일에서 바로 읽는 값이라 서버를 재시작해도 그대로예요. 빈 공간은 새로 쌓이는
+              데이터가 다시 채우기 때문에 낮 동안 줄어들어요 — 0 이어도 정상이에요.
             </p>
-          )}
+          </div>
         </div>
 
-        {/* [Phase R15] AC-B2-1/AC-B2-2 — ④ 수신 일시정지/재개 토글. set 2엔드포인트(pause/resume).
-            사용자 명시 비협상 결정(D02 503+Retry-After / D03 in-memory / D06 정리 미강제). CLAUDE.md '아키텍처 핵심 원칙'.
-            neutral stone(red 미사용 — 되돌릴 수 있는 일시정지). */}
-        <div className="flex flex-col gap-2 border-t border-stone-200 pt-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-stone-900">수신 일시정지</p>
-              {/* T-11 — 정리 전 일시정지 권유 설명. */}
-              <p className="mt-1 text-xs text-stone-500">
-                정리(최적화·삭제) 전에 수신을 잠시 멈추면 잠금 경합 없이 끝나요.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => pauseToggle.mutate()}
-              // [Phase R15] AC-B2-1(§7.1) — pauseToggle/cleanup/purge/optimize 중 하나라도 pending 이면 잠금.
-              disabled={pauseToggleDisabled}
-              className="shrink-0 rounded-md border border-stone-200 bg-white px-4 py-2 text-sm font-medium text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-            >
-              {/* T-05(pending) / T-04(재개, paused=true) / T-03(일시정지, paused=false) */}
-              {pauseToggle.isPending ? '처리 중…' : paused ? '수신 재개' : '수신 일시정지'}
-            </button>
-          </div>
+        {/* [R35 · DD-R35-12] 권하는 순서 — 강제가 아니다(D06 정리 미강제 · 사용자 명시 비협상). 어떤 단추도 순서 때문에 잠기지 않는다. */}
+        <div className="border-t border-stone-200 pt-4">
+          <p className="text-sm font-medium text-stone-900">권하는 순서 — 꼭 지키지 않아도 돼요</p>
+          <ol className="mt-3 space-y-4">
+            {/* ① 수신 일시정지 — 멈춰 있으면 단추 대신 알약만(재개는 ③ 에서). D03 = neutral amber · 상태 점과 별개. */}
+            <li className="rounded-md border border-stone-200 p-4">
+              <h3 ref={pauseHeadingRef} tabIndex={-1} className={GROUP_HEADING}>
+                ① 수신 일시정지
+              </h3>
+              <div className="mt-1 flex flex-wrap items-start justify-between gap-4">
+                {/* T-11 — 정리 전 일시정지 권유 설명. */}
+                <p className="text-xs text-stone-500">
+                  정리(최적화·삭제) 전에 수신을 잠시 멈추면 잠금 경합 없이 끝나요.
+                </p>
+                {paused ? <CautionBox variant="pill">수신 일시정지 중</CautionBox> : pauseControl}
+              </div>
+            </li>
+
+            {/* ② 정리 — 지난 데이터 정리 → 최적화 → 전체 삭제. 세 동작의 상호 배타(전체락) 식은 그대로. */}
+            <li className="rounded-md border border-stone-200 p-4">
+              <h3 className={GROUP_HEADING}>② 정리</h3>
+              <div className="mt-3 space-y-4">
+                {/* 지난 데이터 정리 — cleanup 엔드포인트. 제자리 확인(물음 글이 앞). */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-medium text-stone-900">지난 데이터 정리</p>
+                      <p className="mt-1 text-xs text-stone-500">
+                        보관 기간이 지난 trace 를 지금 즉시 삭제해요.
+                      </p>
+                    </div>
+                    {!confirmingCleanup && (
+                      <button
+                        type="button"
+                        ref={cleanupOpenerRef}
+                        onClick={() => setConfirmingCleanup(true)}
+                        // [Phase K] (US-07, planner §8.2): || optimize.isPending 역동기화 (전체락 충돌 회피).
+                        disabled={cleanupButtonDisabled}
+                        className={SECONDARY_BUTTON}
+                      >
+                        지난 데이터 정리
+                      </button>
+                    )}
+                  </div>
+                  {confirmingCleanup && (
+                    <InlineConfirm
+                      question="보관 기간이 지난 trace 를 지금 삭제할까요? 되돌릴 수 없어요."
+                      cancelRef={cleanupCancelRef}
+                      returnFocusRef={cleanupOpenerRef}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => cleanup.mutate()}
+                        disabled={cleanupButtonDisabled}
+                        className={PRIMARY_BUTTON}
+                      >
+                        {cleanup.isPending ? '정리 중…' : '확인'}
+                      </button>
+                      <button
+                        type="button"
+                        ref={cleanupCancelRef}
+                        onClick={() => setConfirmingCleanup(false)}
+                        disabled={cleanupButtonDisabled}
+                        className={SECONDARY_BUTTON}
+                      >
+                        취소
+                      </button>
+                    </InlineConfirm>
+                  )}
+                </div>
+
+                {/* [Phase K] (US-07, AC-07-1/AC-07-6) 디스크 조각 정리(최적화) — "삭제 없음" 명시(T-C02 — purge 혼동 차단). */}
+                <div className="flex flex-col gap-2 border-t border-stone-200 pt-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      {/* T-C01 */}
+                      <p className="text-sm font-medium text-stone-900">디스크 조각 정리(최적화)</p>
+                      {/* T-C02 */}
+                      <p className="mt-1 text-xs text-stone-500">
+                        데이터를 삭제하지 않고 파일 조각만 정리해 디스크 크기를 줄여요.
+                      </p>
+                    </div>
+                    {!confirmingOptimize && (
+                      <button
+                        type="button"
+                        ref={optimizeOpenerRef}
+                        onClick={() => setConfirmingOptimize(true)}
+                        // C-C01 — optimize·cleanup·purge 상호 배타 (planner §8.1).
+                        disabled={optimizeButtonDisabled}
+                        className={SECONDARY_BUTTON}
+                      >
+                        {/* T-C03 */}
+                        최적화
+                      </button>
+                    )}
+                  </div>
+                  {/* [R28/UXD-27 · AC-28-05-10] [최적화] 권고 — 권고가 없으면 상자도 글자도 없다(C-11). 막지 않는 안내(C-09). */}
+                  {optimizeAdvised && (
+                    <div role="status" data-testid="optimize-advice" className="rounded-md bg-stone-100 px-3 py-2">
+                      <p className="text-xs text-stone-900">
+                        밤 정리 때 빈 공간이 많이 쌓여 있었어요. 저사용 시간대에 최적화를 실행해 주세요.
+                      </p>
+                      <p className="mt-1 text-xs text-stone-600">
+                        서버를 다시 시작하면 다음 밤 정리 전까지는 이 안내가 나오지 않아요.
+                      </p>
+                    </div>
+                  )}
+                  {confirmingOptimize && (
+                    // T-C05 — optimize 제자리 확인 물음
+                    <InlineConfirm
+                      question="데이터는 그대로 두고 파일 조각만 정리할까요? 라이브 적재 중이면 일부만 회수될 수 있어요."
+                      cancelRef={optimizeCancelRef}
+                      returnFocusRef={optimizeOpenerRef}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => optimize.mutate()}
+                        // C-C01 — optimize·cleanup·purge 상호 배타 (전체락 충돌 회피, planner §8.1).
+                        disabled={optimizeButtonDisabled}
+                        className={PRIMARY_BUTTON}
+                      >
+                        {/* T-C04 */}
+                        {optimize.isPending ? '최적화 중…' : '확인'}
+                      </button>
+                      <button
+                        type="button"
+                        ref={optimizeCancelRef}
+                        onClick={() => setConfirmingOptimize(false)}
+                        disabled={optimizeButtonDisabled}
+                        className={SECONDARY_BUTTON}
+                      >
+                        취소
+                      </button>
+                    </InlineConfirm>
+                  )}
+                  {/* [Phase R15] AC-B6-1/T-10 — 유도(미강제): 수신 중이면 권유 글만. 단추는 잠그지 않는다(D06). RC-05 stone-500. */}
+                  {!paused && (
+                    <p className="text-xs text-stone-500">
+                      먼저 수신을 일시정지하면 정리가 더 빠르고 안전해요.
+                    </p>
+                  )}
+                </div>
+
+                {/* 전체 삭제 — purge 엔드포인트. destructive 강조 + 창으로 강한 확인. */}
+                <div className="flex flex-wrap items-start justify-between gap-4 border-t border-stone-200 pt-4">
+                  <div>
+                    <p className="text-sm font-medium text-stone-900">전체 삭제</p>
+                    {/* [R26/T-R26-25 ⓐ] [전체 삭제] 가 SQL 원문 표까지 비우므로 열거에 그 낱말을 둔다. */}
+                    <p className="mt-1 text-xs text-stone-500">
+                      모든 로그(trace · span · payload · SQL 원문)를 삭제해요. 되돌릴 수 없어요.
+                    </p>
+                    {/* [Phase R15] AC-B6-1/T-10 — 유도(미강제). RC-06 stone-500. */}
+                    {!paused && (
+                      <p className="mt-1 text-xs text-stone-500">
+                        먼저 수신을 일시정지하면 정리가 더 빠르고 안전해요.
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    ref={purgeOpenerRef}
+                    onClick={() => setPurgeModalOpen(true)}
+                    // [Phase K] (US-07, planner §8.2): || optimize.isPending 역동기화 (전체락 충돌 회피).
+                    disabled={purgeButtonDisabled}
+                    className="h-11 shrink-0 rounded-md bg-[var(--color-status-error)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    전체 삭제
+                  </button>
+                </div>
+              </div>
+            </li>
+
+            {/* ③ 수신 재개 — 멈춰 있을 때만 단추가 여기 온다. */}
+            <li className="rounded-md border border-stone-200 p-4">
+              <h3 ref={resumeHeadingRef} tabIndex={-1} className={GROUP_HEADING}>
+                ③ 수신 재개
+              </h3>
+              <div className="mt-1 flex flex-wrap items-start justify-between gap-4">
+                {paused && pauseControl}
+              </div>
+            </li>
+          </ol>
         </div>
       </div>
 
-      {/* 전체 삭제 강한 확인 모달 — 첫 focus = 취소 (의도치 않은 Enter 방지). */}
+      {/* 전체 삭제 강한 확인 창 — 첫 초점 = 취소 (의도치 않은 Enter 방지). 단추는 footer(R35 · Modal 세 부분). */}
       <Modal
         open={purgeModalOpen}
         onClose={handleClosePurgeModal}
         title="전체 삭제"
         initialFocusRef={cancelPurgeRef}
+        footer={
+          <>
+            <button
+              type="button"
+              ref={cancelPurgeRef}
+              onClick={handleClosePurgeModal}
+              disabled={purge.isPending}
+              className={SECONDARY_BUTTON}
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              onClick={() => purge.mutate()}
+              disabled={purge.isPending}
+              className="h-11 rounded-md bg-[var(--color-status-error)] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {purge.isPending ? '삭제 중…' : '확인'}
+            </button>
+          </>
+        }
       >
         <p>정말 모든 로그를 삭제할까요? 되돌릴 수 없어요.</p>
         {/* [Phase R13] FR-B2 — 대량 purge 는 동기 응답이 수 분 걸릴 수 있어 사용자 안내(텍스트, 컨트롤 0). */}
         <p className="mt-2 text-xs text-stone-500">
           대량 삭제는 수 분 걸릴 수 있어요. 완료될 때까지 창을 닫지 말고 기다려 주세요.
         </p>
-        <div className="mt-4 flex justify-end gap-2">
-          <button
-            type="button"
-            ref={cancelPurgeRef}
-            onClick={handleClosePurgeModal}
-            disabled={purge.isPending}
-            className="rounded-md border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-900 hover:bg-stone-50 disabled:opacity-50"
-          >
-            취소
-          </button>
-          <button
-            type="button"
-            onClick={() => purge.mutate()}
-            disabled={purge.isPending}
-            className="rounded-md bg-[var(--color-status-error)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-          >
-            {purge.isPending ? '삭제 중…' : '확인'}
-          </button>
-        </div>
       </Modal>
     </section>
   );

@@ -79,7 +79,7 @@ const STATUS_BADGE: Readonly<
   UNKNOWN: {
     label: '확인 안 됨',
     mark: '?',
-    className: 'border border-amber-200 bg-amber-50 text-amber-900',
+    className: 'border border-caution-line bg-caution-bg text-caution-fg', // [R35 · UXD-R35-08] 「주의」 한 벌
   },
 };
 
@@ -136,6 +136,13 @@ export function InstrumentRankTable({
 }: Props): ReactNode {
   const rows = orderedRows(items, sortAxis);
 
+  const realRows = rows.filter((r) => !isFixedTotalRow(r));
+  const maxes: ColumnMaxes = {
+    span: Math.max(0, ...realRows.map((r) => r.spanCount)),
+    payloadCount: Math.max(0, ...realRows.map((r) => r.payloadCount)),
+    payloadBytes: Math.max(0, ...realRows.map((r) => r.payloadBytes)),
+  };
+
   return (
     <div className="space-y-3">
       {/* 정렬 세그먼트 + 선택 요약 — 라벨은 컬럼 머리와 같은 문자열 (T-17 · T-16) */}
@@ -170,7 +177,7 @@ export function InstrumentRankTable({
         <div className="flex items-center gap-2">
           {/* [Phase R19] 수치 아래 #숫자 가 무슨 뜻인지 화면에 설명이 없어 물음이 나왔다
               (릴리스 전 사용자 확인). 설명이 화면 읽기용(sr-only)에만 있었다. */}
-          <span className="text-xs text-stone-400">
+          <span className="text-xs text-stone-500">
             수치 아래 <span className="font-mono text-stone-500">#숫자</span> 는 그 기준에서 전체 몇 번째인지를 뜻해요
           </span>
           {/* T-61 */}
@@ -207,12 +214,15 @@ export function InstrumentRankTable({
                   }
                 >
                   {SORT_AXIS_LABELS[axis]}
+                  {/* [R35 · UXD-R35-31 ⓑ · UC-R35-05] 정렬 열 머리 화살 — 색(바탕)만으로 알리지 않는다. */}
+                  {axis === sortAxis && <span aria-hidden className="ml-1">↓</span>}
                 </th>
               ))}
               <th className="px-4 py-2">제외 가능성</th>
             </tr>
           </thead>
           <tbody>
+            {/* [R35 · UXD-R35-31 ⓐ] 막대 분모 = 그 열의 가장 큰 값(고정 합계 행 뺌). */}
             {rows.map((item) => (
               <RankRow
                 key={item.className === '' ? '__fixed_total__' : item.className}
@@ -222,6 +232,7 @@ export function InstrumentRankTable({
                 onToggleClass={onToggleClass}
                 onSelectPackage={onSelectPackage}
                 busy={busy}
+                maxes={maxes}
               />
             ))}
           </tbody>
@@ -246,7 +257,16 @@ interface RowProps {
   onToggleClass: (className: string) => void;
   onSelectPackage: (packageName: string) => void;
   busy: boolean;
+  maxes: ColumnMaxes;
 }
+
+interface ColumnMaxes {
+  span: number;
+  payloadCount: number;
+  payloadBytes: number;
+}
+
+const ratioOf = (v: number, max: number): number | undefined => (max > 0 ? v / max : undefined);
 
 function RankRow({
   item,
@@ -255,6 +275,7 @@ function RankRow({
   onToggleClass,
   onSelectPackage,
   busy,
+  maxes,
 }: RowProps): ReactNode {
   const fixed = isFixedTotalRow(item);
   // 불가 행은 체크박스 DOM 자체가 없다 (비활성이 아님). 고정 합계 행도 마찬가지.
@@ -279,7 +300,8 @@ function RankRow({
             disabled={busy}
             onChange={() => onToggleClass(item.className)}
             aria-label={`${item.className} 선택`}
-            className="h-4 w-4 accent-stone-900 focus:ring-2 focus:ring-stone-900 focus:ring-offset-2"
+            // [R35 · UXD-R35-31 ⓕ] 20 × 20 · 누름 넓이는 칸 여백으로.
+            className="h-5 w-5 accent-stone-900 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-stone-900"
           />
         )}
       </td>
@@ -331,18 +353,21 @@ function RankRow({
         rank={item.spanRank}
         axis="span"
         highlighted={sortAxis === 'span'}
+        {...(item.spanRank !== null ? { ratio: ratioOf(item.spanCount, maxes.span) ?? 0 } : {})}
       />
       <MetricCell
         value={item.payloadCount.toLocaleString()}
         rank={item.payloadCountRank}
         axis="payloadCount"
         highlighted={sortAxis === 'payloadCount'}
+        {...(item.payloadCountRank !== null ? { ratio: ratioOf(item.payloadCount, maxes.payloadCount) ?? 0 } : {})}
       />
       <MetricCell
         value={formatBytes(item.payloadBytes)}
         rank={item.payloadBytesRank}
         axis="payloadBytes"
         highlighted={sortAxis === 'payloadBytes'}
+        {...(item.payloadBytesRank !== null ? { ratio: ratioOf(item.payloadBytes, maxes.payloadBytes) ?? 0 } : {})}
       />
 
       <td className="px-4 py-3 align-top">
@@ -358,6 +383,8 @@ function RankRow({
 }
 
 interface MetricCellProps {
+  /** [R35] 막대 비율(0~1) — 없으면 막대를 안 그린다. */
+  ratio?: number;
   value: string;
   /** 서버가 준 전체 집합 기준 순위. 고정 합계 행은 null 이라 #N 을 붙이지 않는다. */
   rank: number | null;
@@ -371,19 +398,28 @@ interface MetricCellProps {
  * ⚠️ class 계산에 excludeStatus 가 **들어가지 않는다** (절감 축 ⊥ 제외 가능성 축).
  *    정렬 축 강조만 반영한다.
  */
-function MetricCell({ value, rank, axis, highlighted }: MetricCellProps): ReactNode {
+function MetricCell({ value, rank, axis, highlighted, ratio }: MetricCellProps): ReactNode {
   return (
     <td className={highlighted ? 'bg-stone-50 px-4 py-3 text-right align-top' : 'px-4 py-3 text-right align-top'}>
       <span className="font-mono text-sm text-stone-900">{value}</span>
       {rank !== null && (
         <span className="mt-0.5 block">
           {/* T-58 — 화면은 기호(#N), 화면 읽기용은 전문 */}
-          <span aria-hidden className="font-mono text-[10px] text-stone-400">
+          <span aria-hidden className="font-mono text-xs text-stone-500">
             #{rank}
           </span>
           <span className="sr-only">
             {SORT_AXIS_LABELS[axis]} 기준 {rank}위
           </span>
+          {/* [R35 · UXD-R35-31 ⓐ] 가는 막대 — 그 열 가장 큰 값 대비 비율 · transform 만 움직임 · aria-hidden. */}
+          {ratio !== undefined && (
+            <span aria-hidden className="mt-1 ml-auto block h-1 w-16 overflow-hidden rounded-sm bg-stone-100">
+              <span
+                className="block h-full origin-left bg-stone-900"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, ratio))})` }}
+              />
+            </span>
+          )}
         </span>
       )}
     </td>

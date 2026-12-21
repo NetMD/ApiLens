@@ -15,6 +15,8 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { getApiKey, setApiKey, clearApiKey } from '../../api/auth';
 import { useToast } from '../useToast';
+import { SectionHeading } from '../SectionHeading';
+import { SETTINGS_SECTION_IDS } from '../../lib/constants';
 
 interface Props {
   /**
@@ -72,7 +74,7 @@ export function ApiKeySection({ showMismatchError = false }: Props): ReactNode {
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-6">
       {/* T-A01 */}
-      <h2 className="text-base font-medium text-stone-900">API Key</h2>
+      <SectionHeading id={SETTINGS_SECTION_IDS.apiKey}>API Key</SectionHeading>
 
       <div className="mt-4 space-y-4">
         {!editing && savedToken !== null ? (
@@ -143,7 +145,7 @@ export function ApiKeySection({ showMismatchError = false }: Props): ReactNode {
         </p>
 
         {/* T-A12 — 보안 잔여 위험 안내(작게, NFR-07 HTTP 평문 전송) */}
-        <p className="text-xs text-stone-400">
+        <p className="text-xs text-stone-500">
           평문(HTTP) 전송이라 운영망/방화벽 격리 환경에서만 사용하세요. 공용망 노출은 금지예요.
         </p>
       </div>

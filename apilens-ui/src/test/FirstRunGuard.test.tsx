@@ -44,7 +44,7 @@ describe('FirstRunGuard', () => {
   });
 
   it('completed=false 이고 현재 경로가 /setup 이 아니면 /setup 으로 리다이렉트', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({ completed: false, completedAt: null, serverUrl: null }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -59,7 +59,7 @@ describe('FirstRunGuard', () => {
   });
 
   it('completed=true 면 children 통과', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
           completed: true,
@@ -78,7 +78,7 @@ describe('FirstRunGuard', () => {
 
   it('isLoading 동안 헤더 skeleton 만 그려 flash 회피 (SH-08)', () => {
     // fetch 가 영원히 pending 상태로 머무름.
-    vi.spyOn(global, 'fetch').mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise(() => undefined));
     const { Wrapper } = makeWrapper('/');
     const result = render(<Wrapper />);
     // Dashboard / setup 어느 것도 렌더되지 않아야 함.
@@ -90,7 +90,7 @@ describe('FirstRunGuard', () => {
   });
 
   it('isError 면 children 통과 (SH-07 — 빈 화면/무한 로딩 금지)', async () => {
-    vi.spyOn(global, 'fetch').mockRejectedValue(new Error('network error'));
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network error'));
     // SH-07 fallback 분기에서 console.error 호출 — 테스트 노이즈 회피 위해 spyOn.
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { Wrapper } = makeWrapper('/');
@@ -105,7 +105,7 @@ describe('FirstRunGuard', () => {
   });
 
   it('completed=false 여도 현재 경로가 /setup 이면 리다이렉트 안 함', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({ completed: false, completedAt: null, serverUrl: null }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },

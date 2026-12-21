@@ -47,8 +47,10 @@ export interface InstrumentAnalysisState {
   /** 선택이 바뀌면 이전 시뮬레이션 결과는 다른 선택의 값이라 지운다. */
   resetSimulation: () => void;
 
-  /** [취소] · [← Services 목록] — 진행 중인 요청을 끊는다. */
+  /** [← Services 목록] — 진행 중인 요청을 끊는다. */
   cancel: () => void;
+  /** [취소] — 진행 중인 요청을 끊고 결과까지 비워 [분석 실행] 을 누르기 전으로 되돌린다. */
+  resetAll: () => void;
 }
 
 /** 같은 요청인지 (내용 비교 — 같은 내용으로 다시 누르면 refetch, 다르면 키가 바뀌어 새 요청). */
@@ -94,6 +96,14 @@ export function useInstrumentAnalysis(serviceName: string): InstrumentAnalysisSt
   const cancel = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: [INSTRUMENT_KEY_ROOT] });
   }, [queryClient]);
+
+  const resetAll = useCallback(() => {
+    setSubmitted(null); // 시뮬레이션 구독을 먼저 끈다 — 켜진 채 reset 하면 다시 요청이 나간다.
+    void queryClient
+      .cancelQueries({ queryKey: [INSTRUMENT_KEY_ROOT] })
+      // 순위 쿼리는 enabled: false 라 reset 해도 다시 요청하지 않는다 — 결과만 처음 상태(undefined)로.
+      .then(() => queryClient.resetQueries({ queryKey: [INSTRUMENT_KEY_ROOT, 'analysis', serviceName] }));
+  }, [queryClient, serviceName]);
 
   const selectWindowHours = useCallback(
     (hours: WindowHours) => {
@@ -141,5 +151,6 @@ export function useInstrumentAnalysis(serviceName: string): InstrumentAnalysisSt
     runSimulation,
     resetSimulation,
     cancel,
+    resetAll,
   };
 }

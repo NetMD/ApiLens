@@ -9,17 +9,20 @@
 //   canSaveRetention = isValidRetention && retentionInput !== savedRetention && !saveSettings.isPending
 //
 // 문구 = PLAN §7 확정값: T-04~T-11 + T-27 (재발명 0).
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getSettings, saveSettings as saveSettingsApi } from '../../api/settings';
 import type { SettingsResponse } from '../../types/api';
-import { RETENTION_MAX, RETENTION_MIN } from '../../lib/constants';
+import { RETENTION_MAX, RETENTION_MIN, SETTINGS_SECTION_IDS } from '../../lib/constants';
+import { SectionHeading } from '../SectionHeading';
 import { useToast } from '../useToast';
 
 export function RetentionSection(): ReactNode {
   const queryClient = useQueryClient();
   const toast = useToast();
+  // [R35 · LP-14 · UF-09] 저장 끝 · 「다시 시도」 성공 뒤 누른 단추가 잠기거나 사라지므로 구역 h2 로 초점을 둔다.
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   // staleTime 짧게 (0~2s — 설정 화면 재진입 시 신선값, 설계 §3.2.3). 섹션 독립 쿼리.
   const settingsQuery = useQuery({
@@ -48,6 +51,7 @@ export function RetentionSection(): ReactNode {
       setRawInput(null); // prefill 모드 복귀 — 입력 표시값 = 갱신된 저장값
       setServerRejected(false);
       toast.success('설정을 저장했어요.'); // T-09
+      headingRef.current?.focus();
     },
     onError: () => {
       // E-01 서버 400 (범위 외/비정수) — T-08 인라인 동일 위치 (서버가 최종 거부자, BL-07).
@@ -82,7 +86,9 @@ export function RetentionSection(): ReactNode {
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-6">
       {/* T-04 */}
-      <h2 className="text-base font-medium text-stone-900">Retention</h2>
+      <SectionHeading id={SETTINGS_SECTION_IDS.retention} ref={headingRef}>
+        Retention
+      </SectionHeading>
 
       {settingsQuery.isError ? (
         // E-10 — 섹션 본문 대체: T-27 + 다시 시도 (ErrorState 의 error.message 미사용 — 고정 문구,
@@ -91,7 +97,11 @@ export function RetentionSection(): ReactNode {
           <p className="text-sm text-stone-500">설정을 불러오지 못했어요.</p>
           <button
             type="button"
-            onClick={() => void settingsQuery.refetch()}
+            onClick={() =>
+              void settingsQuery.refetch().then((r) => {
+                if (r.isSuccess) headingRef.current?.focus();
+              })
+            }
             className="rounded-md border border-stone-200 bg-white px-3 py-1.5 text-sm text-stone-900 hover:bg-stone-50"
           >
             다시 시도

@@ -416,3 +416,95 @@ describe('계측 분석 화면 — 임계 반응 · 절감/부작용 짝 · 확�
     expect(screen.queryByText(/-Dapilens/)).toBe(null);
   });
 });
+
+// ────────────────────────────────────────────────────────────────────────────
+// [R35 · TE-4 · DD-R35-17 · UF-R35-10 · AC-R35-08-1 · 2] 다시 분석 → h1 · 순위 막대는 읽지 않는다 · 「#1」 = 정렬 첫 행.
+describe('계측 분석 화면 — 다시 분석 뒤 초점 · 순위 표시', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('focusesHeadingAfterReanalyzeResponse — 다시 분석 응답이 오면 h1 로 초점', async () => {
+    mockApi(0.1);
+    renderScreen();
+    fireEvent.click(screen.getByRole('button', { name: '분석 실행' }));
+    const again = await screen.findByRole('button', { name: '다시 분석' });
+    again.focus();
+    const heading = screen.getAllByRole('heading', { level: 1 })[0] as HTMLElement;
+    expect(heading).not.toHaveFocus();
+    fireEvent.click(again);
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
+  it('drawsRankBarsAsHiddenAndRankOneOnFirstRow — 막대는 aria-hidden · 첫 행에 「#1」', async () => {
+    mockApi(0.1);
+    renderScreen();
+    fireEvent.click(screen.getByRole('button', { name: '분석 실행' }));
+    await screen.findByRole('button', { name: '다시 분석' });
+    const bars = [...document.querySelectorAll('tbody span.h-1')];
+    expect(bars.length).toBeGreaterThan(0);
+    bars.forEach((bar) => expect(bar).toHaveAttribute('aria-hidden'));
+    // 고정 합계 행(순위 없음)을 건너뛴 첫 순위 행.
+    const firstRanked = [...document.querySelectorAll('tbody tr')].find((tr) => /#\d/.test(tr.textContent ?? ''));
+    expect(firstRanked?.textContent).toContain('#1');
+  });
+});
+
+// [R35 출고 전 사용자 수정 2026-12-21] [취소] 는 [분석 실행] 을 누른 뒤에만 보이고,
+//   누르면 [분석 실행] 을 누르기 전(결과 없음 · 첫 안내 · [취소] 없음)으로 되돌린다.
+describe('계측 분석 화면 — [취소] 는 실행 뒤에만 · 누르면 실행 전으로', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    cleanup();
+  });
+
+  const expectInitialState = (): void => {
+    expect(screen.getByRole('button', { name: '분석 실행' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: '취소' })).not.toBeInTheDocument();
+    expect(screen.getByText(/분석 구간을 고르고 \[분석 실행\] 을 눌러 주세요/)).toBeInTheDocument();
+  };
+
+  it('hidesCancelBeforeRun — 처음에는 [취소] 가 없다', () => {
+    mockApi(0.1);
+    renderScreen();
+    expectInitialState();
+  });
+
+  it('cancelAfterResultReturnsToInitialState — 결과가 있을 때 [취소] 를 누르면 실행 전으로 돌아간다', async () => {
+    mockApi(0.1);
+    renderScreen();
+    fireEvent.click(screen.getByRole('button', { name: '분석 실행' }));
+    await screen.findByRole('button', { name: '다시 분석' });
+    expect(screen.getByLabelText('com.acme.batch.OrderSyncJob 선택')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다시 분석' })).not.toBeInTheDocument());
+    expectInitialState();
+    expect(screen.queryByLabelText('com.acme.batch.OrderSyncJob 선택')).not.toBeInTheDocument();
+    const heading = screen.getAllByRole('heading', { level: 1 })[0] as HTMLElement;
+    expect(heading).toHaveFocus();
+  });
+
+  it('cancelWhileRunningReturnsToInitialState — 진행 중에 [취소] 를 누르면 요청을 끊고 실행 전으로 돌아간다', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('The operation was aborted.', 'AbortError')),
+          );
+        }),
+    );
+    renderScreen();
+    fireEvent.click(screen.getByRole('button', { name: '분석 실행' }));
+    const cancelButton = await screen.findByRole('button', { name: '취소' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(cancelButton);
+
+    await waitFor(() => expectInitialState());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});

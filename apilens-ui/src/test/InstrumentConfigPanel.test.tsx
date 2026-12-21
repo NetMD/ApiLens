@@ -177,7 +177,7 @@ describe('InstrumentConfigPanel — 화면 상태·컨트롤 매트릭스', () =
     const spy = mockConfigApi(() => jsonResponse(NOT_FOUND_BODY, 404));
     renderPanel();
     await screen.findByText(/아직 저장된 지시가 없어요 \(정상\)/);
-    const configCalls = spy.mock.calls.filter(([input]) => {
+    const configCalls = spy.mock.calls.filter(([input]: [RequestInfo | URL, RequestInit?]) => {
       const url =
         typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as Request).url;
       return url.includes('/instrument-config');
@@ -270,5 +270,36 @@ describe('ExcludeListEditor — 검증 경계 (B-14~B-17)', () => {
     addItem('com.acme.Dup');
     expect(screen.getByRole('alert')).toHaveTextContent('이미 목록에 있어요.');
     expect(screen.getAllByTitle('com.acme.Dup')).toHaveLength(1); // 목록 불변
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// [R35 · TE-5 · DD-R35-16 · UF-R35-05 · LP-R35-05 · 정정 DVS-R35-2] 철회 제자리 확인 — 열면 [취소] 초점 ·
+//   철회가 끝나면 [철회] 가 잠긴 채 남으므로 패널 제목(headingRef)으로.
+describe('InstrumentConfigPanel — 철회 확인 초점', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('focusesCancelOnRevokeConfirmAndHeadingAfterRevoke', async () => {
+    let revoked = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/instrument-config')) return Promise.resolve(jsonResponse({ error: 'unexpected' }, 500));
+      if ((init?.method ?? 'GET') === 'DELETE') {
+        revoked = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(
+        revoked
+          ? jsonResponse(NOT_FOUND_BODY, 404)
+          : jsonResponse({ captureParams: false, gateExcludes: ['com.acme.X'] } satisfies InstrumentConfigPayload),
+      );
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: '철회' }));
+    const group = await screen.findByRole('group', { name: /저장된 지시를 철회할까요/ });
+    await waitFor(() => expect(within(group).getByRole('button', { name: '취소' })).toHaveFocus());
+    fireEvent.click(within(group).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'orders-api 계측 설정' })).toHaveFocus());
   });
 });

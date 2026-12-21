@@ -10,7 +10,7 @@
 //
 // 복사 UX = Setup Step4 전례 그대로 (SH-02 라벨 "복사됨 ✓" 2초 + toast / SH-14 select-all 폴백 /
 // 실패 문구 동일 — T-21 재사용).
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Toggle } from '../Toggle';
 import { useToast } from '../useToast';
@@ -19,6 +19,8 @@ import {
   buildInstrumentOptionString,
 } from '../../lib/instrument-option-generator';
 import { ExcludeListEditor } from './ExcludeListEditor';
+import { useOverflowTabStop } from '../../hooks/useOverflowTabStop';
+import { LIGHT_FOCUS_RING } from '../../lib/constants';
 
 export function InstrumentOptionGeneratorCard(): ReactNode {
   const toast = useToast();
@@ -29,6 +31,9 @@ export function InstrumentOptionGeneratorCard(): ReactNode {
   const [excludePackages, setExcludePackages] = useState<string[]>([]);
   const [mybatisAll, setMybatisAll] = useState(false);
   const [copied, setCopied] = useState(false);
+  // [R35 · SB-R35-06] 옵션 문자열 상자 — 넘칠 때만 탭 정지.
+  const codeRef = useRef<HTMLElement | null>(null);
+  const codeTabStop = useOverflowTabStop(codeRef, '-D 옵션 문자열 상자');
 
   const generated = buildInstrumentOptionString({
     captureParams,
@@ -88,7 +93,7 @@ export function InstrumentOptionGeneratorCard(): ReactNode {
         <div className="space-y-2">
           <p className="text-sm font-medium text-stone-900">
             계측 제외 패키지{' '}
-            <span className="font-normal lowercase text-stone-400">
+            <span className="font-normal lowercase text-stone-500">
               (-Dapilens.instrument.exclude-packages)
             </span>
           </p>
@@ -121,7 +126,8 @@ export function InstrumentOptionGeneratorCard(): ReactNode {
               type="checkbox"
               checked={mybatisAll}
               onChange={(e) => setMybatisAll(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-stone-300 accent-stone-900 focus:ring-1 focus:ring-stone-900"
+              // [R35 · UXD-R35-31 ⓜ · PQ-R35-09] 체크 상자 20 × 20 · accent stone-900 · 고리 한 벌.
+              className={`h-5 w-5 shrink-0 rounded border-stone-300 accent-stone-900 ${LIGHT_FOCUS_RING}`}
             />
             {/* T-22 — MYBATIS_MAPPER_PROXY 상수를 그대로 렌더 (단일 출처). */}
             <label htmlFor={mybatisId} className="text-sm text-stone-900">
@@ -139,6 +145,8 @@ export function InstrumentOptionGeneratorCard(): ReactNode {
         <div className="relative">
           {/* SH-14 — code 박스 select-all (clipboard 권한 거부 fallback). Setup Step4 동형. */}
           <code
+            ref={codeRef}
+            {...codeTabStop}
             className="block max-h-60 select-all overflow-auto whitespace-pre-wrap break-all rounded-md bg-stone-900 p-4 pr-20 font-mono text-xs leading-relaxed text-stone-50"
             aria-label="-D 옵션 문자열"
           >

@@ -36,6 +36,7 @@ import { ErrorState } from '../ErrorState';
 import { LoadingSkeleton } from '../LoadingSkeleton';
 import { useToast } from '../useToast';
 import { AxisDirectiveSelect } from './AxisDirectiveSelect';
+import { InlineConfirm } from '../InlineConfirm';
 import { ExcludeListEditor } from './ExcludeListEditor';
 import { InstrumentOptionGeneratorCard } from './InstrumentOptionGeneratorCard';
 
@@ -79,6 +80,12 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
   const [mutationAuthError, setMutationAuthError] = useState<ApiError | null>(null);
   // 철회 인라인 2단계 확인 (cleanup 전례 — 모달 아님: 재저장으로 회복 가능한 동작이라 강한 확인 불요).
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  // [R35 · DD-R35-16 · UF-R35-05] 제자리 확인 — 열면 [취소] · 닫히면 연 [철회] 단추로.
+  const revokeOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const revokeCancelRef = useRef<HTMLButtonElement | null>(null);
+  // [R35 · LP-R35-05 · 13 · 정정 DVS-R35-2] 저장 · 철회가 끝나면 누른 단추가 잠긴 채 남는다(저장 = 바뀐 것 없음 ·
+  //   철회 = 지시 없음) → 잠금이 풀린 뒤에도 그 단추는 못 받으므로, 초점이 body 로 떨어졌으면 패널 제목으로 옮긴다.
+  const settledRef = useRef(false);
 
   useEffect(() => {
     // 로딩 완료(404 포함 — null 도 데이터) 시점만 스냅샷으로 재동기화.
@@ -94,6 +101,7 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
       await queryClient.invalidateQueries({ queryKey: ['instrumentConfig', serviceName] });
       setInlineError(null);
       setMutationAuthError(null);
+      settledRef.current = true;
       toast.success('설정을 저장했어요. 다음 기록 전송 응답부터 실려 가요.'); // U-29
     },
     onError: (err) => {
@@ -115,6 +123,7 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
     onSuccess: async () => {
       // 빈 상태 폼 복귀는 invalidate 로 스냅샷이 null 로 갱신되며 자동 (설계 §2.2).
       await queryClient.invalidateQueries({ queryKey: ['instrumentConfig', serviceName] });
+      settledRef.current = true;
       setConfirmingRevoke(false);
       setInlineError(null);
       setMutationAuthError(null);
@@ -132,6 +141,13 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
 
   // ── 컨트롤 파생 상태 (설계 §2.3 확정식의 코드 고정 — UX §7.2) ──────────────
   const mutating = saveMutation.isPending || revokeMutation.isPending; // 저장·철회 상호 배타
+
+  useEffect(() => {
+    if (mutating || !settledRef.current) return;
+    settledRef.current = false;
+    const active = document.activeElement;
+    if (active === document.body || active === null) headingRef.current?.focus();
+  }, [mutating, confirmingRevoke]);
   const configExists = query.data != null; // null(404)·undefined(로딩) 모두 false — C-06 근거
   const snapshot = fromGetPayload(query.data ?? null);
   const isDirty = !formsEqual(form, snapshot);
@@ -165,10 +181,11 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
       <div className="space-y-2">
         <BackButton onBack={onBack} />
         <div className="flex items-baseline justify-between gap-4">
+          {/* 저장·철회 뒤 초점을 받는 h1(tabIndex=-1) — 스크립트 초점에도 고리가 보이도록 focus: 를 쓴다(정정 DVS-R35-22 · WIG-D-74). */}
           <h1
             ref={headingRef}
             tabIndex={-1}
-            className="text-lg font-medium text-stone-900 outline-none"
+            className="rounded-sm text-lg font-medium text-stone-900 focus:outline-3 focus:outline-offset-2 focus:outline-stone-900"
           >
             {/* U-25 */}
             {serviceName} 계측 설정
@@ -261,7 +278,7 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
               <div className="space-y-2 py-4 last:pb-0">
                 <p className="text-sm font-medium text-stone-900">
                   개별 제외 목록{' '}
-                  <span className="font-normal lowercase text-stone-400">(gateExcludes)</span>
+                  <span className="font-normal lowercase text-stone-500">(gateExcludes)</span>
                 </p>
                 <ExcludeListEditor
                   items={form.gateExcludes}
@@ -301,11 +318,12 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
 
             <div className="flex items-center justify-end gap-2">
               {confirmingRevoke ? (
-                <>
-                  {/* U-28 — 인라인 2단계 확인 (cleanup 전례). */}
-                  <span className="text-xs text-stone-500">
-                    저장된 지시를 철회할까요? agent 에 이미 적용된 값은 되돌아가지 않아요.
-                  </span>
+                <InlineConfirm
+                  // U-28 — 인라인 2단계 확인 (cleanup 전례). [R35] 물음이 단추 줄 앞(이미 앞이었다).
+                  question="저장된 지시를 철회할까요? agent 에 이미 적용된 값은 되돌아가지 않아요."
+                  cancelRef={revokeCancelRef}
+                  returnFocusRef={revokeOpenerRef}
+                >
                   <button
                     type="button"
                     onClick={() => revokeMutation.mutate()}
@@ -315,6 +333,7 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
                     {revokeMutation.isPending ? '철회 중…' : '확인'}
                   </button>
                   <button
+                    ref={revokeCancelRef}
                     type="button"
                     onClick={() => setConfirmingRevoke(false)}
                     disabled={mutating}
@@ -322,9 +341,10 @@ export function InstrumentConfigPanel({ service, onBack }: Props): ReactNode {
                   >
                     취소
                   </button>
-                </>
+                </InlineConfirm>
               ) : (
                 <button
+                  ref={revokeOpenerRef}
                   type="button"
                   onClick={() => setConfirmingRevoke(true)}
                   // C-06 — canRevoke = configExists && !mutating (404 빈 상태에서는 철회만 비활성).
