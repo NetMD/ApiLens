@@ -15,17 +15,26 @@
 //              └ 404 (E-03) → 추가로 룰 목록 invalidate (행 자체가 사라진 경우 동기화)
 //
 // dirty 정의 (T-23 노출 조건): 화면 룰 세트 상태 ≠ 마지막 서버 확인 상태 (UX §5.1).
-import { useState } from 'react';
+//
+// [R35 · DD-R35-09 · AC-R35-10-7~13] 룰 줄 넷째 칸 · 합계 줄 — 프리뷰가 올린 수 묶음을 받아
+//   countsFresh = (올라온 key === 지금 룰 상태 키) 로 파생한다(상태로 두지 않음). 낡았거나 모르면 빈 자리.
+//   모양 A(UXD-R35-25) = 마지막 응답에 ruleHits 가 없음(옛 서버 · 서버가 수를 모름) — 수 칸 · 합계 줄을 안 그린다.
+//   합계 줄은 낭독 영역이 아니다(DD-R35-11 ⓗ — 결과 칸이 이미 읽는다).
+import { useCallback, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { deleteMaskingRule, listMaskingRules, toggleMaskingRule } from '../../api/maskingRules';
 import { ApiError } from '../../api/client';
 import type { MaskingRule, MaskingRulesResponse, PreviewRuleState } from '../../types/api';
 import { MaskingRuleRow } from './MaskingRuleRow';
-import { MaskingPreview } from './MaskingPreview';
+import { MaskingPreview, ruleStatesKeyOf } from './MaskingPreview';
+import type { PreviewCounts } from './MaskingPreview';
+import type { RuleHitCell } from './MaskingRuleRow';
 import { AddRuleModal } from './AddRuleModal';
 import { LoadingSkeleton } from '../LoadingSkeleton';
 import { useToast } from '../useToast';
+import { SectionHeading } from '../SectionHeading';
+import { SETTINGS_SECTION_IDS } from '../../lib/constants';
 
 export function MaskingRulesSection(): ReactNode {
   const queryClient = useQueryClient();
@@ -58,6 +67,25 @@ export function MaskingRulesSection(): ReactNode {
     ruleId: r.ruleId,
     enabled: r.enabled,
   }));
+
+  // [R35 · DD-R35-09] 프리뷰가 올린 수 묶음 · 모양(A = 수 없음 / B = 수 있음). 첫 응답 전은 B 의 빈 자리.
+  const [counts, setCounts] = useState<PreviewCounts | null>(null);
+  const [countsShape, setCountsShape] = useState<'A' | 'B'>('B');
+  const handleCounts = useCallback((next: PreviewCounts | null): void => {
+    setCounts(next);
+    // null(실패 · 빈 입력 · 샘플 바꿈)은 모양을 안 바꾼다 — 칸은 남기고 글만 비운다.
+    if (next !== null) setCountsShape(next.ruleHits !== null ? 'B' : 'A');
+  }, []);
+  const countsFresh = counts !== null && counts.key === ruleStatesKeyOf(ruleStates);
+
+  const hitCellOf = (rule: MaskingRule): RuleHitCell | undefined => {
+    if (countsShape === 'A') return undefined;
+    if (!rule.enabled) return { kind: 'disabled' }; // 「꺼짐」 = 화면이 아는 enabled(낙관 반영)
+    const hit = countsFresh ? counts.ruleHits?.find((h) => h.ruleId === rule.ruleId) : undefined;
+    // 켜진 룰인데 원소가 없으면 모름 — 0 으로 그리지 않는다(UX 상태 표).
+    return hit ? { kind: 'hits', count: hit.count } : { kind: 'unknown' };
+  };
+  const maskedTotal = countsFresh ? counts.maskedCount : null;
 
   const removeOverride = (ruleId: number): void => {
     setOverrides((prev) => {
@@ -104,11 +132,14 @@ export function MaskingRulesSection(): ReactNode {
     // ② 프리뷰 재요청은 ruleStates 변화 → MaskingPreview 디바운스 200ms 가 자동 수행.
   };
 
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const deleteMutation = useMutation({
     mutationFn: (ruleId: number) => deleteMaskingRule(ruleId),
     onSuccess: async () => {
       // 성공 피드백 = 행 제거 + 카운트 T-13 갱신 + 프리뷰 자동 갱신 — 토스트 없음 (UX §5.5).
       await queryClient.invalidateQueries({ queryKey: ['masking-rules'] });
+      // [R35 · UF-07] 지운 행이 사라지므로 구역 h2 로 초점을 둔다.
+      headingRef.current?.focus();
     },
     onError: (err: unknown) => {
       if (err instanceof ApiError && err.status === 409) {
@@ -132,7 +163,9 @@ export function MaskingRulesSection(): ReactNode {
     <section className="rounded-lg border border-stone-200 bg-white p-6">
       <div className="flex items-center justify-between">
         {/* T-12 */}
-        <h2 className="text-base font-medium text-stone-900">Masking rules</h2>
+        <SectionHeading id={SETTINGS_SECTION_IDS.masking} ref={headingRef}>
+          Masking rules
+        </SectionHeading>
         {/* T-13 — TraceList 헤더 카운트 전례 동형 */}
         {rulesQuery.data && (
           <span className="text-xs text-stone-500">
@@ -172,6 +205,7 @@ export function MaskingRulesSection(): ReactNode {
                     deletePending={deleteMutation.isPending}
                     onToggle={handleToggle}
                     onDelete={(r) => deleteMutation.mutate(r.ruleId)}
+                    hitCell={hitCellOf(rule)}
                   />
                 ))}
               </ul>
@@ -193,7 +227,21 @@ export function MaskingRulesSection(): ReactNode {
 
             {/* 우: 라이브 프리뷰 — lg 에서 sticky (목록이 길어져도 토글↔프리뷰 동시 가시, UX §3.4.1) */}
             <div className="lg:sticky lg:top-6 lg:self-start">
-              <MaskingPreview ruleStates={ruleStates} dirty={dirty} />
+              <MaskingPreview
+                ruleStates={ruleStates}
+                dirty={dirty}
+                onCounts={handleCounts}
+                summary={
+                  countsShape === 'B' ? (
+                    // [R35 · UXD-R35-29] 범례 네모 + 「가려진 값 n곳」 · 줄 높이는 늘 남기고 모를 때는 글만 비운다.
+                    //   열림 — 기본값 「합계 = 룰별 합」: n 이 칠한 조각 수보다 클 수 있다(네모는 「칠한 조각」 표지일 뿐).
+                    <p data-testid="masked-total" className="flex min-h-5 items-center gap-2 text-xs text-stone-900">
+                      <span aria-hidden className="inline-block h-3.5 w-3.5 rounded-[3px] bg-band-accent" />
+                      <span>{maskedTotal !== null ? `가려진 값 ${maskedTotal}곳` : ''}</span>
+                    </p>
+                  ) : undefined
+                }
+              />
             </div>
           </div>
 

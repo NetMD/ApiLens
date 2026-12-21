@@ -364,6 +364,27 @@ export interface PreviewResponse {
   sample: string;
   masked: string;
   contentType: string;
+  // [R35 · AC-R35-10-8 · AC-R35-10-9 · DD-R35-08] 가려진 값 수 칸 셋 — 서버 PreviewResponse record 와 1:1.
+  //   칸이 없음(undefined) = 옛 서버 · null = 서버가 「모름」으로 보냄(둘째 엔진 호출 실패 · 글자 어긋남).
+  //   화면은 둘 다 「수 없음」으로 받는다(DD-R35-09 — ruleHits 가 비면 모양 A).
+  /** ruleHits 의 count 합(열림 — 기본값 「합계 = 룰별 합」 · AC-R35-10-4). */
+  maskedCount?: number | null;
+  /** 이 프리뷰에서 켜진 룰마다 한 원소(꺼진 룰은 빠짐 · 켜졌는데 안 걸린 룰 = 0). */
+  ruleHits?: RuleHit[] | null;
+  /** masked 안 가려진 값 조각 [start, end) · UTF-16 · 따옴표 포함 · 문서 차례. null = 모름 · 해당 없음. */
+  maskedSpans?: MaskedSpan[] | null;
+}
+
+/** [R35 · AC-R35-10-8] 룰 하나의 이 프리뷰 안 가림 횟수 — 서버 PreviewResponse.RuleHit(long ruleId → number). */
+export interface RuleHit {
+  ruleId: number;
+  count: number;
+}
+
+/** [R35 · AC-R35-10-18] masked 안 가려진 값 한 조각 — 서버 PreviewResponse.MaskedSpan. */
+export interface MaskedSpan {
+  start: number;
+  end: number;
 }
 
 // ────────────────────────────────────────────────────────────────────────────

@@ -5,9 +5,23 @@
 // default 행에는 삭제 버튼 DOM 자체 부재).
 //
 // 토글: C-03 — default 룰도 토글 가능 (비활성만 가능 = 토글 허용, 삭제만 금지).
-// 스위치 비주얼 = Toggle.tsx 동형 토큰 (행 레이아웃이 달라 스위치 부분만 추출 — UX §8.2 dev 재량).
+// [R35 · CM-R35-09 · DD-R35-13] 스위치는 SwitchControl 한 조각을 쓴다 — R12 에는 Toggle 과 같은 토큰으로
+//   이 줄 안에 따로 그렸었다(행 레이아웃이 달라 스위치만 떼어 냄). 잠김 = SwitchControl 의 잠김 꼴(초점 남음).
+// [R35 · UXD-R35-26 · UXD-R35-27] 줄 차례 = 이름 · 수 자리 · [삭제] · 스위치(시안). 수 자리(오른쪽 맞춘 고정 폭) — 「샘플 n곳」/「해당 없음」/「꺼짐」/빈 칸.
+//   메타 줄은 자르지 않고 줄을 바꾼다(overflow-wrap:anywhere) · title 은 남긴다.
 import type { ReactNode } from 'react';
 import type { MaskingRule } from '../../types/api';
+import { SwitchControl } from '../SwitchControl';
+import { RULE_DISABLED_LABEL } from '../../lib/constants';
+
+/**
+ * 넷째 칸 값 — 부모(MaskingRulesSection)가 정한다.
+ *   undefined = 모양 A(칸 자체를 그리지 않음) · { kind: 'unknown' } = 빈 칸(폭은 남김).
+ */
+export type RuleHitCell =
+  | { kind: 'hits'; count: number }
+  | { kind: 'disabled' }
+  | { kind: 'unknown' };
 
 interface Props {
   /** 화면 상태 반영본 — enabled 는 낙관 토글 오버라이드 적용 후 값. */
@@ -18,6 +32,14 @@ interface Props {
   deletePending: boolean;
   onToggle: (rule: MaskingRule) => void;
   onDelete: (rule: MaskingRule) => void;
+  /** [R35 · DD-R35-09] 없으면 모양 A — 수 자리 칸을 그리지 않는다(빈 칸으로 남기지 않음 · UXD-R35-25). */
+  hitCell?: RuleHitCell | undefined;
+}
+
+function hitCellText(cell: RuleHitCell): string {
+  if (cell.kind === 'disabled') return RULE_DISABLED_LABEL;
+  if (cell.kind === 'hits') return cell.count > 0 ? `샘플 ${cell.count}곳` : '해당 없음';
+  return '';
 }
 
 export function MaskingRuleRow({
@@ -26,6 +48,7 @@ export function MaskingRuleRow({
   deletePending,
   onToggle,
   onDelete,
+  hitCell,
 }: Props): ReactNode {
   return (
     <li className="flex items-center gap-3 px-4 py-3">
@@ -45,10 +68,22 @@ export function MaskingRuleRow({
           )}
         </div>
         {/* 메타 줄 — enum 값은 데이터 값 표기 톤 그대로 (한글 의역 금지, UX §3.4.2) */}
-        <p className="mt-0.5 truncate font-mono text-xs text-stone-500" title={rule.pattern}>
+        <p className="mt-0.5 font-mono text-xs text-stone-500 [overflow-wrap:anywhere]" title={rule.pattern}>
           {rule.ruleType} · {rule.pattern} · {rule.maskStrategy}
         </p>
       </div>
+
+      {hitCell !== undefined && (
+        // [R35 · UXD-R35-27] 수 자리 — 모름이면 글만 비우고 폭은 남긴다(줄이 흔들리지 않게).
+        <span
+          data-testid="rule-hit-cell"
+          className={`w-[6.5rem] shrink-0 text-right font-mono text-xs ${
+            hitCell.kind === 'hits' && hitCell.count > 0 ? 'font-semibold text-stone-900' : 'text-stone-500'
+          }`}
+        >
+          {hitCellText(hitCell)}
+        </span>
+      )}
 
       {/* C-05 1차 방어 — rule.isDefault === false 일 때만 렌더 (비노출. default 행 DOM 자체 부재) */}
       {rule.isDefault === false && (
@@ -63,30 +98,13 @@ export function MaskingRuleRow({
         </button>
       )}
 
-      {/* 토글 스위치 — Toggle.tsx 비주얼 토큰 동형 (role="switch" + aria-checked). aria-label = T-16 */}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={rule.enabled}
-        aria-label={`${rule.name} 활성화`}
+      {/* 토글 스위치 — aria-label = T-16. C-03: 그 줄 저장 중에만 잠김(다른 줄은 그대로) */}
+      <SwitchControl
+        checked={rule.enabled}
+        onChange={() => onToggle(rule)}
         disabled={togglePending}
-        onClick={() => onToggle(rule)}
-        className={
-          rule.enabled
-            ? 'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-stone-900 transition-colors focus:outline-none focus:ring-2 focus:ring-stone-900 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
-            : 'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-stone-200 transition-colors focus:outline-none focus:ring-2 focus:ring-stone-900 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
-        }
-      >
-        <span
-          aria-hidden
-          className={
-            rule.enabled
-              ? 'inline-block h-5 w-5 translate-x-5 transform rounded-full bg-white shadow transition-transform'
-              : 'inline-block h-5 w-5 translate-x-0.5 transform rounded-full bg-white shadow transition-transform'
-          }
-          style={{ marginTop: 2 }}
-        />
-      </button>
+        aria-label={`${rule.name} 활성화`}
+      />
     </li>
   );
 }

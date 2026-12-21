@@ -48,6 +48,9 @@ export async function deleteMaskingRule(ruleId: number): Promise<void> {
  *
  * R12 (AC-B3-1): "샘플 페이로드 + (저장 전 토글 상태가 반영된) 룰 세트 → 마스킹 결과 반환" (비협상)
  * — 요청 본문에 화면 룰 세트 상태 동봉. AbortSignal 필수 파라미터 (설계 §3.2.2 — latest-wins 취소).
+ *
+ * [R35 · AX-R35-server-4] 응답에 수 칸 셋(maskedCount · ruleHits · maskedSpans)이 더해졌다 — 호출은 그대로이고
+ * 칸 꼴은 types/api.ts 의 PreviewResponse 가 정본이다. 옛 서버면 칸이 없다(선택 칸).
  */
 export async function previewMasking(
   body: PreviewRequest,
