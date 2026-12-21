@@ -8,10 +8,15 @@
 //   5. backdrop click → onClose
 //
 // SH-09: 첫 focus = 사용자가 의도하지 않은 Enter 로 액션 실행 방지 → initialFocusRef 권장 (취소 버튼).
-// backdrop: bg-stone-900/60 (글래스모피즘 금지). 모달 박스: bg-white border rounded-lg.
-import { useEffect, useId } from 'react';
+// backdrop: bg-stone-900/60 (글래스모피즘 금지).
+// [R35 · DD-R35-13 · UXD-R35-05 · CM-R35-10] 모달 상자 = 세 부분(제목 · 본문 · footer) · 폭 최대 480.
+//   footer 가 없으면 단추 줄 없이 제목 + 본문만 그린다(옛 소비처도 그대로 선다).
+//   본문은 창 높이에서 넘치면 세로로 굴리고(SB-R35-05) 넘칠 때만 탭 정지를 둔다 — 단추 줄은 늘 화면 안이다.
+//   returnFocusRef = 닫힐 때 먼저 받을 요소(DD-R35-15 · Services 삭제 뒤 다음 행).
+import { useEffect, useId, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useOverflowTabStop } from '../hooks/useOverflowTabStop';
 
 export interface ModalProps {
   open: boolean;
@@ -20,20 +25,21 @@ export interface ModalProps {
   children: ReactNode;
   /** SH-09 — 모달 열림 시 첫 focus 대상 (권장: [취소] 버튼). */
   initialFocusRef?: RefObject<HTMLElement | null>;
+  /** [R35 · DD-R35-13] 단추 줄 — 오른쪽 정렬 · [취소] → 실행 차례. */
+  footer?: ReactNode;
+  /** [R35 · DD-R35-15] 닫힐 때 먼저 받을 요소(붙어 있고 잠기지 않았을 때만). */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
-export function Modal({
-  open,
-  onClose,
-  title,
-  children,
-  initialFocusRef,
-}: ModalProps): ReactNode {
+export function Modal(props: ModalProps): ReactNode {
+  const { open, onClose, title, children, footer } = props;
   const titleId = useId();
-  const focusTrapOptions = initialFocusRef
-    ? { active: open, onEscape: onClose, initialFocusRef }
-    : { active: open, onEscape: onClose };
-  const containerRef = useFocusTrap<HTMLDivElement>(focusTrapOptions);
+  const containerRef = useFocusTrap<HTMLDivElement>({
+    active: open,
+    onEscape: onClose,
+    ...(props.initialFocusRef ? { initialFocusRef: props.initialFocusRef } : {}),
+    ...(props.returnFocusRef ? { returnFocusRef: props.returnFocusRef } : {}),
+  });
 
   // body 스크롤 잠금 — 모달 열림 동안 배경 스크롤 방지.
   useEffect(() => {
@@ -64,14 +70,32 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-md rounded-lg border border-stone-200 bg-white p-6 shadow-xl"
+        className="flex max-h-[calc(100vh-2rem)] w-full max-w-[480px] flex-col rounded-lg border border-stone-200 bg-white shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <h2 id={titleId} className="text-base font-medium text-stone-900">
+        <h2 id={titleId} className="border-b border-stone-200 px-6 py-4 text-[17px] font-semibold text-stone-900">
           {title}
         </h2>
-        <div className="mt-3 text-sm text-stone-500">{children}</div>
+        <ModalBody label={title}>{children}</ModalBody>
+        {footer !== undefined && (
+          <div className="flex justify-end gap-2 border-t border-stone-200 px-6 py-3.5">{footer}</div>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** 본문 — 넘칠 때만 탭 정지(SB-R35-05). 창이 닫히면 요소가 사라져 다시 열면 맨 위다. */
+function ModalBody({ label, children }: { label: string; children: ReactNode }): ReactNode {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const tabStop = useOverflowTabStop(bodyRef, `${label} 내용`);
+  return (
+    <div
+      ref={bodyRef}
+      {...tabStop}
+      className="min-h-0 flex-1 overflow-y-auto px-6 py-[18px] text-sm text-stone-500 [overflow-wrap:anywhere]"
+    >
+      {children}
     </div>
   );
 }

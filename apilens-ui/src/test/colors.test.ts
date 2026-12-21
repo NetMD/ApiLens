@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CHART_HEX, INK_HEX, STATUS_HEX, STATUS_HEX_HEALTH } from '../lib/colors';
+import { ACCENT_HEX, CAUTION_HEX, CHART_HEX, INK_HEX, STATUS_HEX, STATUS_HEX_HEALTH } from '../lib/colors';
 
 // 시험 환경은 CSS 를 처리하지 않으므로 파일을 그대로 읽는다(faviconMeta.test.ts 꼴).
 const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf-8');
@@ -25,6 +25,11 @@ describe('색 미러 — index.css 토큰과 같은 값', () => {
       [CHART_HEX.guide, 'color-stone-300'],
       [CHART_HEX.axis, 'color-stone-400'],
       [CHART_HEX.tick, 'color-stone-500'],
+      // [R35 · DD-R35-19] 새 토큰 넷.
+      [CAUTION_HEX.bg, 'color-caution-bg'],
+      [CAUTION_HEX.line, 'color-caution-line'],
+      [CAUTION_HEX.fg, 'color-caution-fg'],
+      [ACCENT_HEX, 'color-accent'],
     ];
     for (const [mirror, name] of pairs) {
       expect(token(name), name).toBeDefined();

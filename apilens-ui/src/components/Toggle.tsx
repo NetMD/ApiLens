@@ -1,8 +1,10 @@
 // [Phase H] U1 Step 3 — row 안 토글 컴포넌트 (LiveToggle 와 분리).
 //
 // UX (§3.4): row 안 작은 switch + 라벨 + 부연 설명. row 보더 border-t border-stone-200.
-// 활성 = 우측 + bg-stone-900. role="switch" + aria-checked + Space/Enter 키 지원.
+// [R35 · DD-R35-13 · AC-R35-02-1] 켜짐 색 = --color-accent(v0.12.0 · 옛 값 stone-900). 스위치 몸은 SwitchControl 한 조각이 그린다.
+//   받는 값(label · description · checked · onChange · id)은 그대로다.
 import type { ReactNode } from 'react';
+import { SwitchControl } from './SwitchControl';
 
 interface Props {
   label: string;
@@ -15,41 +17,18 @@ interface Props {
 
 export function Toggle({ label, description, checked, onChange, id }: Props): ReactNode {
   return (
-    <div className="flex items-start justify-between gap-4 py-3">
+    <div className="flex items-center justify-between gap-4 py-2">
       <div className="flex-1">
-        <label
-          htmlFor={id}
-          className="text-sm font-medium text-stone-900"
-        >
+        <label htmlFor={id} className="text-sm font-medium text-stone-900">
           {label}
         </label>
-        {description !== undefined && (
-          <p className="mt-1 text-xs text-stone-500">{description}</p>
-        )}
+        {description !== undefined && <p className="mt-1 text-xs text-stone-500">{description}</p>}
       </div>
-      <button
-        id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        onClick={() => onChange(!checked)}
-        className={
-          checked
-            ? 'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-stone-900 transition-colors focus:outline-none focus:ring-2 focus:ring-stone-900 focus:ring-offset-2'
-            : 'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-stone-200 transition-colors focus:outline-none focus:ring-2 focus:ring-stone-900 focus:ring-offset-2'
-        }
-      >
-        <span
-          aria-hidden
-          className={
-            checked
-              ? 'inline-block h-5 w-5 translate-x-5 transform rounded-full bg-white shadow transition-transform'
-              : 'inline-block h-5 w-5 translate-x-0.5 transform rounded-full bg-white shadow transition-transform'
-          }
-          style={{ marginTop: 2 }}
-        />
-      </button>
+      {id !== undefined ? (
+        <SwitchControl id={id} checked={checked} onChange={onChange} aria-label={label} />
+      ) : (
+        <SwitchControl checked={checked} onChange={onChange} aria-label={label} />
+      )}
     </div>
   );
 }

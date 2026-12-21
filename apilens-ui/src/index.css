@@ -7,7 +7,9 @@
  *   미러 값이 이 파일 값과 같은지는 test/colors.test.ts(DT-R34-11)가 잰다.
  * [R34 · DD-R34-16 · UXD-R34-27] 노선도 개편 1차 — 기존 토큰 14 는 이름 그대로 값만 바꾸고(INV-R34-18),
  *   stone 계단 열 개를 덮어쓰며, 띠 · 오류 옅은 바탕 · 진한 넘김 색 · 글꼴 새 이름 15 를 더한다.
- *   amber 계단과 글자 크기 계단은 덮지 않는다. 값 정본 = R34 UX 부록 C · E.
+ *   글자 크기 계단은 덮지 않는다. 값 정본 = R34 UX 부록 C · E.
+ * [R35 · DD-R35-19 · CM-R35-04] 노선도 개편 2차 — 새 이름 넷(「주의」 한 벌 셋 + 강조 하나)을 더해 15 + 4 = 19.
+ *   amber 계단을 쓰던 일곱 자리는 caution 토큰으로 옮겼다(amber 계단 클래스 0 · AC-R35-03-1).
  */
 @theme {
   /* stone 계단 — 기본값을 덮어쓴다(같은 이름을 다시 적으면 유틸리티 값이 바뀐다 · R34 UX 부록 C). */
@@ -60,6 +62,13 @@
   --color-band-live-line: #1C7568;
   --color-band-accent: #3DD6BF;
   --color-band-alert: #FF5A4D;
+
+  /* [R35 · DD-R35-19 · UXD-R35-08] 「주의」 한 벌 — 바탕 · 테 · 글자. 테 값은 health-stale 과 같다(열림 — 정정 DVS-R35-15 · 시안 값 유지). */
+  --color-caution-bg: #FFF6E5;
+  --color-caution-line: #B86A00;
+  --color-caution-fg: #5F3400;
+  /* [R35 · UXD-R35-07 · 15] 강조 — 스위치 켜짐 · 지난 역. health-active 와 같은 값이지만 뜻(상태가 아니라 강조)이 달라 이름을 가른다. */
+  --color-accent: #0B7A6B;
 
   /* [R34 · DD-R34-14 · DD-R34-15] 글꼴 — 파일은 main.tsx 가 꾸러미 CSS 를 들여온다(바깥 주소 0).
      preflight 가 이 두 토큰을 기본 글꼴로 읽는다(tailwindcss theme.css --default-font-family). */

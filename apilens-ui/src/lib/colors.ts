@@ -23,6 +23,17 @@ export const STATUS_HEX: Record<StatusColorKey, string> = {
 export const INK_HEX = '#12161C';
 
 /**
+ * [R35 · DD-R35-19] 「주의」 한 벌 · 강조 미러 — index.css `--color-caution-*` · `--color-accent` 와 같은 값.
+ * HTML 요소는 토큰 클래스(bg-caution-bg · bg-accent 등)를 쓰고, 이 미러는 클래스를 못 쓰는 자리만 쓴다.
+ */
+export const CAUTION_HEX: Readonly<{ bg: string; line: string; fg: string }> = {
+  bg:   '#FFF6E5',
+  line: '#B86A00',
+  fg:   '#5F3400',
+};
+export const ACCENT_HEX = '#0B7A6B';
+
+/**
  * [R34 · 부록 A1.5] 산점도(Recharts) 중성색 — stone 200 · 300 · 400 · 500 미러(의미색 아님).
  * grid = 눈금 칸 선 · guide = 가로세로 안내선 · axis = 축 선 · tick = 축 눈금 글자.
  */
