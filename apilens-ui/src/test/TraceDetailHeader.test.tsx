@@ -140,3 +140,20 @@ describe('TraceDetail 머리글 — 외부 호출 · 한 줄 줄임 · 마우스
     expect(shortId.classList.contains('shrink-0')).toBe(true);
   });
 });
+
+// [R35 · PB :236(QR-R34-5 · BL-R34-RA-4) · UC-R35-02 · UM-R35-01] 요청 상세 h1 = 1 · 제목 구실 요소(머리 줄 이름 칸)가 h1 이다.
+describe('TraceDetail 머리글 — 화면 제목 h1', () => {
+  afterEach(() => {
+    fetchTraceDetailMock.mockReset();
+  });
+
+  it('labelsTheScreenWithExactlyOneH1 — h1 하나 · 글자 = 머리글 이름 · 머리 줄 안', async () => {
+    fetchTraceDetailMock.mockResolvedValue(clientOnly());
+    renderDetail();
+    const name = await screen.findByText('POST 192.0.2.39:1234/v1/chat/completions');
+    const h1s = screen.getAllByRole('heading', { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(h1s[0]).toBe(name);
+    expect(name.closest('header')).not.toBeNull();
+  });
+});

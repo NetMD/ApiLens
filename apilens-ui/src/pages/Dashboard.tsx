@@ -511,6 +511,15 @@ export function Dashboard(): ReactNode {
     brokenRetryPressed.current = false;
     if (!brokenFocusInside.current) return; // 사용자가 밖으로 옮김
     const slotEl = brokenSlotRef.current;
+    // [R35 · PB :247 외부 이월 ④(CX-2 = BL-R34-RA-3)] 「칸 안」 해제 조건 — 누른 Retry 단추가 지워지며 난 blur 는
+    //   「안에 있었다」를 남긴다(카드 onBlur). 그 뒤 사용자가 칸 밖으로 옮긴 것은 깃발이 못 본다 → 지금 초점으로 다시 판정.
+    //   ① 버리는 조건 = 지금 초점이 body 도 아니고 칸 틀 안도 아님 ② 정상 흐름(단추가 지워진 뒤 아무 데도 안 옮김)에서는
+    //   초점이 body 라 거짓 — 아래 줄로 간다 ③ 참이면 받는 자리 = 사용자가 옮긴 그 요소(안 받음이 맞음 · 깃발만 내린다).
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !(slotEl?.contains(active) ?? false)) {
+      brokenFocusInside.current = false;
+      return;
+    }
     if (brokenQuery.isError) (slotEl?.querySelector<HTMLButtonElement>('button') ?? slotEl)?.focus();
     else slotEl?.focus();
   }, [brokenQuery.isFetching, brokenQuery.isError]);

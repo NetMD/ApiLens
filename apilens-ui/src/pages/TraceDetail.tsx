@@ -143,14 +143,16 @@ export function TraceDetail(): ReactNode {
               trace {traceId.slice(0, 8)}
             </span>
           )}
-          <span
+          {/* [R35 · UC-R35-02 · PB :236(QR-R34-5 · BL-R34-RA-4)] 화면 제목 구실 요소를 h1 로 올린다 — 글자 · 클래스 · title 그대로.
+              새 낭독 전용 글자는 만들지 않는다(제목 구실 요소가 있으므로 UC-R35-02 의 「없으면」 갈래가 아님). */}
+          <h1
             className="min-w-0 truncate font-mono text-2xl font-semibold text-stone-900"
             title={trace?.rootOperation}
           >
             {trace
               ? shortenOperation(rootHttpDescription(spans, trace.rootOperation))
               : 'Trace'}
-          </span>
+          </h1>
           <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-sm text-stone-500">
             {trace && (
               <>

@@ -20,7 +20,8 @@
 // ERROR 시: 머리 띠 = 옅은 오류 바탕(토큰 bg-status-error-tint) · 속성 칸 맨 위 = ExceptionBox(타입 줄 · 메시지 · stack trace).
 //   stacktrace 부재 시 "(stacktrace not captured)" graceful (R5).
 import type { ReactNode } from 'react';
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
+import { useOverflowTabStop } from '../hooks/useOverflowTabStop';
 import type { SpanDetail } from '../types/api';
 import { formatDuration, shortenOperation } from '../lib/format';
 import { HTTP_KEYS } from '../lib/spanLabels';
@@ -129,6 +130,16 @@ export function SelectedSpanCard({
   childSummary,
 }: Props): ReactNode {
   const attrHeadId = useId();
+  // [R35 · 정정 DVC-R35-10 · PB :238] 이름 줄 탭 정지 = 넘칠 때만(xl 에서 높이 상한 안 굴림이 생길 때만 닿게).
+  //   R34 에는 늘 tabIndex 0 이었다 — 굴릴 것 없는 빈 정지를 걷는다. 훅은 이른 반환 앞에서 부른다(빈 갈래는 ref 없음 = 안 넘침).
+  const nameBoxRef = useRef<HTMLDivElement | null>(null);
+  const nameTabStop = useOverflowTabStop(nameBoxRef, 'Selected span name');
+  // [R35 · PB :248 외부 이월 ⑤(CX-R1-1)] 다른 역을 고르면 이름 줄 요소가 재사용돼 굴림 위치가 옛 역의 값으로 남았다
+  //   (B 의 첫 글자가 상자 밖) → 고른 역이 바뀔 때마다 이름 줄 굴림을 맨 위로. 칠하기 전에 맞춰 한 프레임 어긋남 0.
+  const spanId = span?.spanId ?? null;
+  useLayoutEffect(() => {
+    if (nameBoxRef.current !== null) nameBoxRef.current.scrollTop = 0;
+  }, [spanId]);
 
   // [Phase F2 fix³] AC-02-1, AC-02-5 — span 미선택 시 placeholder 렌더 (글자 그대로)
   if (!span) {
@@ -155,9 +166,10 @@ export function SelectedSpanCard({
             xl 에서는 패널 틀이 굴림을 막고 머리가 shrink-0 이라, 길이가 안 묶인 이름(1,625자 이상 · 1280×720)이
             세 칸 격자의 높이를 다 먹었다 → 이름 줄에만 높이 상한(3줄 = 4.5rem)을 두고 그 안에서 세로로 굴린다.
             이름은 줄이지 않는다(DD-R31-23 그대로) · title 원문 그대로 · 빈 갈래(같은 패널 틀) 꼴은 안 바뀐다.
-            tabIndex 0 = 굴림 자리를 키보드로도 닿게(머리 이름 → 속성 칸 → IN → OUT 차례). xl 밑에서는 상한이 없어 패널 전체가 굴린다. */}
+            tabIndex 0 = 굴림 자리를 키보드로도 닿게(머리 이름 → 속성 칸 → IN → OUT 차례) — [R35] 넘칠 때만(아래 훅). xl 밑에서는 상한이 없어 패널 전체가 굴린다. */}
         <div
-          tabIndex={0}
+          ref={nameBoxRef}
+          {...nameTabStop}
           className={`font-mono text-base font-medium text-stone-900 break-all xl:max-h-[4.5rem] xl:overflow-y-auto ${FOCUS_RING}`}
           title={span.operationName}
         >

@@ -19,7 +19,7 @@
 // ★코드 변경 0 — 이 라운드는 SelectedSpanCard.tsx 를 한 글자도 안 고쳤다. 지금 동작을
 //   그대로 고정하는 시험만 더한다.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { SelectedSpanCard } from '../components/SelectedSpanCard';
@@ -299,7 +299,8 @@ describe('SelectedSpanCard — 3칸 패널 [R34]', () => {
     expect(name.classList.contains('break-all')).toBe(true);
     expect(name.classList.contains('xl:max-h-[4.5rem]')).toBe(true);
     expect(name.classList.contains('xl:overflow-y-auto')).toBe(true);
-    expect(name.getAttribute('tabindex')).toBe('0');
+    // [R35 · 정정 DVC-R35-10] 탭 정지는 넘칠 때만 — 배치 0 인 시험 환경에서는 없다(넘칠 때는 아래 R35 it 가 잰다).
+    expect(name.getAttribute('tabindex')).toBe(null);
   });
 
   it('showsPayloadFailureInsideEachPayloadColumnOnly — 실패 글은 IN · OUT 칸 안 · 속성 칸은 그대로 (AC-R34-04-16)', async () => {
@@ -312,3 +313,61 @@ describe('SelectedSpanCard — 3칸 패널 [R34]', () => {
     expect(within(attrs).getByText('http.method')).toBeDefined();
   });
 });
+
+// [R35 · TE-11 · 정정 DVC-R35-10 · PB :238] 이름 줄 — 굴릴 것이 없으면 탭 정지 없음 · 넘치면 이름 붙은 탭 정지.
+//   happy-dom 은 배치가 0 이라 크기를 박고 가짜 ResizeObserver 콜백을 손으로 부른다(정정 DVS-R35-6).
+describe('SelectedSpanCard — 이름 줄 탭 정지', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('addsNameTabStopOnlyWhenNameOverflows', async () => {
+    const callbacks: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => payloadResponse({ error: 'none' }, 404));
+    const span = makeSpan({});
+    renderCard(span);
+    const name = screen.getByTitle(span.operationName);
+    expect(name).not.toHaveAttribute('tabindex'); // 넘침 0 → 탭 정지 없음
+    Object.defineProperty(name, 'scrollHeight', { configurable: true, value: 200 });
+    Object.defineProperty(name, 'clientHeight', { configurable: true, value: 72 });
+    act(() => callbacks.forEach((cb) => cb()));
+    await waitFor(() => expect(name).toHaveAttribute('tabindex', '0'));
+    expect(name).toHaveAttribute('aria-label', 'Selected span name');
+  });
+});
+
+// [R35 · PB :248 외부 이월 ⑤ · CX-R1-1] 다른 역을 고를 때 이름 줄 굴림 위치를 물려받지 않는다(실제 났던 결함 · 실브라우저 16/16 재현).
+describe('SelectedSpanCard — 다른 역을 고를 때 이름 줄 굴림', () => {
+  it('resetsNameScrollToTopWhenAnotherSpanIsSelected — 같은 요소가 재사용돼도 굴림 위치 0', () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    });
+    const card = (span: SpanDetail): ReactNode => (
+      <QueryClientProvider client={queryClient}>
+        <SelectedSpanCard traceId="0af7651916cd43dd8448eb211c80319c" span={span} />
+      </QueryClientProvider>
+    );
+    const a = makeSpan({});
+    const { rerender } = render(card(a));
+    const nameA = screen.getByTitle(a.operationName);
+    nameA.scrollTop = 40;
+    expect(nameA.scrollTop).toBe(40); // 시험 환경이 굴림 값을 붙잡는지 먼저 확인(안 붙잡으면 아래 단언이 헛돈다)
+    const b = { ...makeSpan({}), spanId: 'b2c3d4e5f6071829', operationName: 'com.example.OrderService#place' };
+    rerender(card(b));
+    const nameB = screen.getByTitle(b.operationName);
+    expect(nameB).toBe(nameA); // 요소 재사용(결함이 나던 조건)
+    expect(nameB.scrollTop).toBe(0);
+  });
+});
+
