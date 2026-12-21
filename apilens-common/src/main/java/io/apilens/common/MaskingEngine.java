@@ -55,6 +55,16 @@ import java.util.regex.Pattern;
  * // 비협상 봉인: 2-arg {@link #MaskingEngine(List, ObjectMapper)} 생성자 byte-identical 유지 —
  * // deadline 은 파생 오버로드(3-arg public / 4-arg package-private 테스트)로만 주입(EXT-004 §5 우회).
  * // CLAUDE.md '아키텍처 핵심 원칙'(공유 엔진 결과 일관성) 인용.
+ *
+ * <p>{@link #maskWithCounts(String, String)} returns the same masked text as {@link #mask(String, String)}
+ * plus per-rule hit counts and the JSON Pointers of changed values. It runs on separate private methods, so
+ * the {@code mask} path (and the agent, which only calls {@code mask}) gains no code and no allocation —
+ * with an empty rule list {@code mask} still returns its input unchanged.
+ *
+ * <p>// [Phase R35] R35/AC-R35-10-1/AC-R35-10-17 — 수를 세는 길은 따로 둔 비공개 메서드(walkCounted ·
+ * // applyRegexRulesCounted)가 맡는다. mask 몸과 그것이 부르는 메서드 다섯은 그대로다. 수의 뜻: 이름 룰 =
+ * // null 아닌 값을 바꿀 때 첫 맞는 룰에 1 · regex 룰 = 맞음(치환) 한 번에 1 · 꺼진 룰 = 자리만 차지하고 0.
+ * // 사용자 명시 결정(새 메서드를 더하는 방식 · 설계 DD-R35-01/DD-R35-04). CLAUDE.md '아키텍처 핵심 원칙' 인용.
  */
 public final class MaskingEngine {
 
@@ -64,12 +74,22 @@ public final class MaskingEngine {
     /** [Phase R18] AC-06-1 — mask() 1회 누적 예산 기본값(ms). 운영자 조정은 3-arg 오버로드. Design §4.4. */
     public static final long DEFAULT_MASK_DEADLINE_MILLIS = 1000;
 
+    /**
+     * Upper bound on the total characters of JSON Pointers that {@link #maskWithCounts} keeps for one call.
+     * Above it the pointers are dropped ({@code maskedPointers = null}); counts and masked text are unaffected.
+     */
+    // [Phase R35] CX-1 = SEC-R35-05 — 값마다 같은 긴 상위 경로를 복사해 쥐는 곱(키 길이 × 값 수)을 묶는다.
+    //   1Mi 글자 = 프리뷰 표본 상한 65,536 바이트의 16배 · 짧은 키 표본(3,282 값 · 경로 합 약 6만 자)은 한참 아래.
+    static final int MAX_POINTER_CHARS = 1 << 20;
+
     private final List<CompiledRule> fieldNameRules;
     private final List<CompiledRule> regexRules;
     private final ObjectMapper mapper;
     // [Phase R18] deadline 예산(nanos) + 시간소스 — final 이라 엔진 immutable/thread-safe 보존.
     private final long deadlineBudgetNanos;
     private final LongSupplier nanoSource;
+    // [Phase R35] R35/AC-R35-10-3 — 생성자가 받은 룰 목록 길이(꺼진 룰 포함) = maskWithCounts 의 ruleCounts 길이.
+    private final int ruleSlots;
 
     /**
      * 봉인된 2-arg 생성자 — byte-identical 유지(소비처 무수정). 기본 deadline({@value #DEFAULT_MASK_DEADLINE_MILLIS}ms)
@@ -103,12 +123,14 @@ public final class MaskingEngine {
         this.deadlineBudgetNanos = deadlineMillis * 1_000_000L; // [S-120] 단위 변환은 한 곳(ms→nano)에서만.
         List<CompiledRule> fields = new ArrayList<>();
         List<CompiledRule> regexes = new ArrayList<>();
-        for (MaskingRule rule : rules) {
+        // [Phase R35] R35/AC-R35-10-3 — 자리 번호 i = 받은 목록 안 자리(꺼진 룰도 번호 하나를 차지한다 · 설계 DD-R35-03).
+        for (int i = 0; i < rules.size(); i++) {
+            MaskingRule rule = rules.get(i);
             if (!rule.enabled()) {
                 continue;
             }
             Pattern pattern = Pattern.compile(rule.pattern());
-            CompiledRule compiled = new CompiledRule(rule, pattern);
+            CompiledRule compiled = new CompiledRule(rule, pattern, i);
             switch (rule.ruleType()) {
                 case FIELD_NAME -> fields.add(compiled);
                 case REGEX -> regexes.add(compiled);
@@ -116,6 +138,7 @@ public final class MaskingEngine {
         }
         this.fieldNameRules = List.copyOf(fields);
         this.regexRules = List.copyOf(regexes);
+        this.ruleSlots = rules.size();
     }
 
     /**
@@ -143,6 +166,38 @@ public final class MaskingEngine {
             }
         }
         return applyRegexRules(body, deadlineNanos);
+    }
+
+    /**
+     * Same masking as {@link #mask(String, String)}, plus per-rule hit counts and the JSON Pointers of the
+     * values whose text changed. Uses the same per-call deadline budget as {@code mask}.
+     *
+     * @param body        raw payload body (may be JSON, plain text, or null)
+     * @param contentType MIME type hint; may be null
+     * @return masked text (equal to {@code mask(body, contentType)}), counts and pointers — see {@link MaskResult}
+     * @throws RegexTimeoutException when the cumulative deadline is exceeded (same as {@code mask})
+     */
+    public MaskResult maskWithCounts(String body, String contentType) {
+        if (body == null || body.isEmpty()) {
+            return new MaskResult(body, new int[ruleSlots], null);
+        }
+        // [Phase R35] R35/AC-R35-10-15 — 시간 한도는 호출마다 새로 잰다(mask 와 같은 예산 · 같은 시간 소스).
+        long deadlineNanos = nanoSource.getAsLong() + deadlineBudgetNanos;
+        if (looksLikeJson(contentType)) {
+            Tally tally = new Tally(ruleSlots);
+            try {
+                JsonNode root = mapper.readTree(body);
+                JsonNode masked = walkCounted(root, "", deadlineNanos, tally);
+                // [Phase R35] CX-1 — 상한을 넘었으면 pointers = null(강조 끔) · 수 · 글자는 그대로.
+                List<String> pointers = tally.pointers == null ? null : List.copyOf(tally.pointers);
+                return new MaskResult(mapper.writeValueAsString(masked), tally.counts, pointers);
+            } catch (JsonProcessingException e) {
+                // declared JSON but unparseable — fall through to regex-only (mask 와 같은 갈래)
+            }
+        }
+        // [Phase R35] 설계 DVB-R35-9 — JSON 길에서 떨어져 regex 길로 갈 때 Tally 를 새로 만든다(반쯤 센 수를 버림).
+        Tally tally = new Tally(ruleSlots);
+        return new MaskResult(applyRegexRulesCounted(body, deadlineNanos, tally), tally.counts, null);
     }
 
     private static boolean looksLikeJson(String contentType) {
@@ -220,6 +275,75 @@ public final class MaskingEngine {
         return result;
     }
 
+    // [Phase R35] walk 와 같은 모양 — 다른 점 셋: 이름 룰이 null 아닌 값을 바꾸면 그 룰 자리에 1 ·
+    //   바꾼 값이 원래와 다르면 그 자리의 Pointer 를 더함 · 글자 노드는 applyRegexRulesCounted 로 센다.
+    private JsonNode walkCounted(JsonNode node, String path, long deadlineNanos, Tally tally) {
+        if (node.isObject()) {
+            ObjectNode out = JsonNodeFactory.instance.objectNode();
+            node.fields().forEachRemaining(entry -> {
+                String key = entry.getKey();
+                JsonNode value = entry.getValue();
+                String childPath = path + "/" + pointerToken(key);
+                CompiledRule fieldMatch = matchFieldName(key, deadlineNanos);
+                if (fieldMatch != null) {
+                    JsonNode replaced = maskValue(value, fieldMatch.rule().strategy());
+                    if (!value.isNull()) {
+                        tally.counts[fieldMatch.index()]++;
+                    }
+                    if (!replaced.equals(value)) {
+                        tally.addPointer(childPath);
+                    }
+                    out.set(key, replaced);
+                } else {
+                    out.set(key, walkCounted(value, childPath, deadlineNanos, tally));
+                }
+            });
+            return out;
+        }
+        if (node.isArray()) {
+            ArrayNode out = JsonNodeFactory.instance.arrayNode();
+            int i = 0;
+            for (JsonNode element : node) {
+                out.add(walkCounted(element, path + "/" + i, deadlineNanos, tally));
+                i++;
+            }
+            return out;
+        }
+        if (node.isTextual()) {
+            String before = node.asText();
+            String after = applyRegexRulesCounted(before, deadlineNanos, tally);
+            if (!after.equals(before)) {
+                tally.addPointer(path);
+            }
+            return TextNode.valueOf(after);
+        }
+        return node;
+    }
+
+    // [Phase R35] applyRegexRules 와 같은 모양 — replaceAll 의 맞음 콜백 안에서 그 룰 자리에 1 을 더한다.
+    private String applyRegexRulesCounted(String value, long deadlineNanos, Tally tally) {
+        if (value == null || regexRules.isEmpty()) {
+            return value;
+        }
+        String result = value;
+        for (CompiledRule cr : regexRules) {
+            MaskingStrategy strategy = cr.rule().strategy();
+            int slot = cr.index();
+            result = cr.pattern().matcher(new DeadlineCharSequence(result, deadlineNanos, nanoSource))
+                    .replaceAll(match -> {
+                        tally.counts[slot]++;
+                        return Matcher.quoteReplacement(applyStrategy(match.group(), strategy));
+                    });
+        }
+        return result;
+    }
+
+    // [Phase R35] R35/AC-R35-10-18 — JSON Pointer(RFC 6901) 한 토큰: '~' → "~0" 을 먼저, '/' → "~1" 을 다음에.
+    //   서버 MaskedSpanLocator 가 같은 규칙을 한 벌 더 지닌다(두 벌 같음은 MaskedSpanLocatorTest 가 고정).
+    private static String pointerToken(String key) {
+        return key.replace("~", "~0").replace("/", "~1");
+    }
+
     static String applyStrategy(String value, MaskingStrategy strategy) {
         if (value == null) {
             return null;
@@ -256,6 +380,31 @@ public final class MaskingEngine {
         }
     }
 
-    private record CompiledRule(MaskingRule rule, Pattern pattern) {
+    // [Phase R35] R35/AC-R35-10-3 — index = 생성자가 받은 목록 안 자리 번호(설계 DD-R35-03).
+    private record CompiledRule(MaskingRule rule, Pattern pattern, int index) {
+    }
+
+    // [Phase R35] 호출 한 번마다 새로 만든다 — 엔진 칸에 두지 않으므로 엔진은 계속 불변 · 여러 스레드가 함께 써도 된다.
+    private static final class Tally {
+        final int[] counts;
+        // [Phase R35] CX-1 = SEC-R35-05 — 글자 합이 MAX_POINTER_CHARS 를 넘으면 null 로 놓아 쥔 경로를 놓는다.
+        List<String> pointers = new ArrayList<>();
+        long pointerChars;
+
+        Tally(int slots) {
+            this.counts = new int[slots];
+        }
+
+        void addPointer(String pointer) {
+            if (pointers == null) {
+                return;
+            }
+            pointerChars += pointer.length();
+            if (pointerChars > MAX_POINTER_CHARS) {
+                pointers = null;
+                return;
+            }
+            pointers.add(pointer);
+        }
     }
 }
