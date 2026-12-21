@@ -68,12 +68,15 @@ public class MaskingRuleRepository {
     }
 
     /** 엔진 구성용 — 활성 룰만, apilens-common {@link MaskingRule} 형태 (MaskingConfig v0.1 로딩과 동형). */
+    // [Phase R35] R35/AC-R35-10-2 — 차례가 findAll 과 같아야 프리뷰가 저장 길을 미리 보여 준다(정렬 절이 없으면
+    //   SQLite 는 차례를 약속하지 않는다 · 열림 — DQ-R35-1 기본값 (가) · 설계 DD-R35-07). 차례는 MaskingRuleOrderTest 가 고정.
     public List<MaskingRule> findEnabled() {
         return jdbc.query(
                 """
                         SELECT name, rule_type, pattern, mask_strategy, enabled
                         FROM masking_rules
                         WHERE enabled = 1
+                        ORDER BY is_default DESC, rule_id ASC
                         """,
                 (rs, rowNum) -> new MaskingRule(
                         rs.getString("name"),

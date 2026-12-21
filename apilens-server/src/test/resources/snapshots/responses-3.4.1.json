@@ -304,7 +304,44 @@
       "body": {
         "sample": "{\"ssn\":\"880101-1234567\",\"cardNumber\":\"1234-5678-9012-3456\",\"password\":\"hunter2\",\"token\":\"eyJhbGc\"}",
         "masked": "{\"ssn\":\"880***********\",\"cardNumber\":\"1234***************\",\"password\":\"***\",\"token\":\"***\"}",
-        "contentType": "application/json"
+        "contentType": "application/json",
+        "maskedCount": 4,
+        "ruleHits": [
+          {
+            "ruleId": 1,
+            "count": 1
+          },
+          {
+            "ruleId": 2,
+            "count": 1
+          },
+          {
+            "ruleId": 3,
+            "count": 1
+          },
+          {
+            "ruleId": 4,
+            "count": 1
+          }
+        ],
+        "maskedSpans": [
+          {
+            "start": 7,
+            "end": 23
+          },
+          {
+            "start": 37,
+            "end": 58
+          },
+          {
+            "start": 70,
+            "end": 75
+          },
+          {
+            "start": 84,
+            "end": 89
+          }
+        ]
       }
     },
     {
@@ -2257,6 +2294,48 @@
                 },
                 "contentType": {
                   "type": "string"
+                },
+                "maskedCount": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "ruleHits": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleHit"
+                  }
+                },
+                "maskedSpans": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MaskedSpan"
+                  }
+                }
+              }
+            },
+            "RuleHit": {
+              "type": "object",
+              "properties": {
+                "ruleId": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "count": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            },
+            "MaskedSpan": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "end": {
+                  "type": "integer",
+                  "format": "int32"
                 }
               }
             },

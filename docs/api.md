@@ -247,6 +247,24 @@ DB·적용 중 엔진을 일절 변경하지 않습니다. 마스킹 계산은 a
 쓰므로, **프리뷰 결과 = 실제 저장 결과**입니다 (FE 재구현 없음). 룰을 켜고 끄며 즉시 확인할 수 있어, 마스킹 정책을
 결재·검토하는 신뢰 도구로 씁니다.
 
+응답에는 결과 글자 말고 세 칸이 더 붙습니다. `maskedCount` 는 가려진 곳의 합계이고, `ruleHits` 는 켜진 룰마다 `ruleId` 와
+그 룰이 가린 곳의 수입니다(꺼진 룰은 싣지 않고, 켜졌는데 맞은 곳이 없으면 0 으로 싣습니다). `maskedSpans` 는 `masked` 글자
+안에서 값이 바뀐 자리 `[start, end)` 목록입니다 — 단위는 UTF-16 코드 단위이고, 따옴표를 포함한 값 전체를 가리킵니다. 세 칸은
+`null` 일 수 있습니다. 수를 셀 수 없었으면(시간 한도 등) 셋 다 `null` 이고, 본문이 JSON 이 아니거나 JSON 으로 읽지 못했으면
+`maskedSpans` 만 `null` 입니다. 한 값에 룰 여럿이 겹쳐 걸리면 룰마다 따로 세므로 합계가 가려진 값의 수보다 클 수 있습니다.
+강조 자리가 없다고 해서 가려지지 않았다는 뜻은 아닙니다.
+
+```json
+{
+  "sample": "{\"ssn\":\"880101-1234567\",\"cardNumber\":\"1234-5678-9012-3456\",\"password\":\"hunter2\",\"token\":\"eyJhbGc\"}",
+  "masked": "{\"ssn\":\"880***********\",\"cardNumber\":\"1234***************\",\"password\":\"***\",\"token\":\"***\"}",
+  "contentType": "application/json",
+  "maskedCount": 4,
+  "ruleHits": [ {"ruleId": 1, "count": 1}, {"ruleId": 2, "count": 1}, {"ruleId": 3, "count": 1}, {"ruleId": 4, "count": 1} ],
+  "maskedSpans": [ {"start": 7, "end": 23}, {"start": 37, "end": 58}, {"start": 70, "end": 75}, {"start": 84, "end": 89} ]
+}
+```
+
 ---
 
 ## 공통 오류 응답 표준
