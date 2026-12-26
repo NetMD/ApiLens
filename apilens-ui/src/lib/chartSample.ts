@@ -5,6 +5,7 @@
 import { ApiError } from '../api/client';
 import type { TracePoint, TracePointsResponse } from '../types/api';
 import { statusColorKey } from './colors';
+import { LIST_FIRST_ROWS } from './constants';
 
 /** Y 상한의 바닥 — 로그 축 하한 1 위로 한 자리는 늘 보인다. */
 const Y_FLOOR = 10;
@@ -135,6 +136,25 @@ export function filterOfViewKey(key: string): { status: 'OK' | 'ERROR' | null; q
     boolean,
   ];
   return { status, q, inboundOnly };
+}
+
+/** 목록 발치 — 없음 · 「더 보기」 · 끝 글(서버에 더 없음 UC-R36-10) · 끝 글(받은 묶음까지 UC-R36-11). */
+export type ListFooterKind = 'none' | 'more' | 'endNone' | 'endMore';
+
+/**
+ * [R36/AC-R36-05-1 · 6 · 12] 목록에 그릴 줄 수와 발치 — 자르는 일은 여기 한 곳에서만 정한다(줄 · 발치 · 초점이 같은 셈을 본다).
+ * 받은 묶음(최대 100건) 너머는 부르지 않는다. 그린 응답이 지금 조건의 것이 아니면(`current` 거짓) 발치를 비운다.
+ */
+export function listWindow(i: {
+  received: number;
+  shownCount: number;
+  current: boolean;
+  nextCursor: string | null;
+}): { rows: number; footer: ListFooterKind } {
+  const rows = Math.min(i.shownCount, i.received);
+  if (!i.current || i.received <= LIST_FIRST_ROWS) return { rows, footer: 'none' };
+  if (rows < i.received) return { rows, footer: 'more' };
+  return { rows, footer: i.nextCursor === null ? 'endNone' : 'endMore' };
 }
 
 // ── [R28/UXD-23 · DD-28-34] 말풍선 셋째 줄 — 칸 표(응답 때 한 번 만든다) ─────────────────────────────

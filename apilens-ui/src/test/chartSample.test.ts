@@ -10,6 +10,7 @@ import { ApiError } from '../api/client';
 import {
   buildBucketCounts,
   chartSlotState,
+  listWindow,
   lookupBucket,
   yUpperBound,
 } from '../lib/chartSample';
@@ -25,6 +26,21 @@ describe('yUpperBound — Y 축 상한', () => {
     ['[] → 10', [], 10],
   ] as const)('roundsTheYCeilingUpToAPowerOfTen — %s', (_label, durations, expected) => {
     expect(yUpperBound(durations.map((durationMs) => ({ durationMs })))).toBe(expected);
+  });
+});
+
+// AC-R36-05-1 · 3 · 6 — 그릴 줄 수와 발치를 한 함수가 정한다.
+describe('listWindow — 목록에 그릴 줄 수와 발치', () => {
+  it.each([
+    ['받은 7 → 다 그림 · 발치 없음', 7, 10, true, null, 7, 'none'],
+    ['딱 10 → 발치 없음', 10, 10, true, 'c', 10, 'none'],
+    ['11 → 더 보기', 11, 10, true, null, 10, 'more'],
+    ['끝까지 · 서버에 더 없음', 25, 30, true, null, 25, 'endNone'],
+    ['끝까지 · 서버에 더 있음', 100, 110, true, 'c', 100, 'endMore'],
+    ['지금 조건의 응답이 아님', 25, 10, false, null, 10, 'none'],
+    ['응답 전', 0, 10, false, null, 0, 'none'],
+  ] as const)('decidesRowsAndFooter — %s', (_label, received, shownCount, current, nextCursor, rows, footer) => {
+    expect(listWindow({ received, shownCount, current, nextCursor })).toEqual({ rows, footer });
   });
 });
 

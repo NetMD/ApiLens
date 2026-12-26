@@ -1,7 +1,7 @@
 // 대시보드 메인 화면 — Header + 차트 자리(LatencyScatter) + 범례 줄 + 필터 바 + 목록 자리(TraceList).
 //
 // [R28/FR-28-05·06] 한 화면 두 조회 — 차트는 대표 점(`GET /v1/trace-points` · 서버가 시간 칸마다 가장 느린 정상 하나와
-//   오류를 골라 보냄) · 목록은 trace 목록(`GET /v1/traces` · 최근 100건 중 앞 10건을 그림). 두 키 모두 ['traces', …]
+//   오류를 골라 보냄) · 목록은 trace 목록(`GET /v1/traces` · 최근 100건을 받아 처음 10줄 · [R36] 「더 보기」로 그 안에서 늘림). 두 키 모두 ['traces', …]
 //   접두 아래라 정리·삭제 뒤 무효화가 함께 걸린다(DD-28-12). service==null 이면 두 조회 모두 disable (BL-05).
 //
 // [R12] D-03 비협상 — 걸린 시간(duration) 필터 추가 금지. 필터 셋 = 상태 · 검색어(이름 또는 주소) · [R36] 들어온 요청만.
@@ -44,9 +44,11 @@ import {
   filterOfViewKey,
   isApiStatus,
   legendNoticeFor,
+  listWindow,
   yUpperBound,
 } from '../lib/chartSample';
 import type { ChartSlotStateId } from '../lib/chartSample';
+import { LIST_FIRST_ROWS, LIST_STEP } from '../lib/constants';
 import { useDisplayMode } from '../lib/displayMode';
 import {
   BROKEN_ROWS_MAX,
@@ -58,7 +60,7 @@ import {
 import type { TracePointsResponse, TracesResponse } from '../types/api';
 import type { ChartWindow } from '../components/LatencyScatter';
 
-/** [R28/DD-28-18 · UQ-R28-09] 목록 한도 — 모든 범위에서 100 하나(목록은 앞 10건만 그린다 · 기존 값). */
+/** [R28/DD-28-18 · UQ-R28-09] 목록 한도 — 모든 범위에서 100 하나([R36] 「더 보기」도 이 묶음 안에서만 펼친다 · 이어 받지 않음). */
 const TRACES_LIMIT = 100;
 
 /**
@@ -468,6 +470,26 @@ export function Dashboard(): ReactNode {
   const brokenRows = brokenKind === 'rows' && brokenShown !== undefined ? brokenShown.traces.slice(0, BROKEN_ROWS_MAX) : [];
   const brokenRowIds = brokenRows.map((t) => t.traceId).join(',');
 
+  // [Phase R36] AC-R36-05-1~7/AC-R36-05-12 — 목록 펼침. 사용자 명시 결정(UD-R36-1 · 비협상). CLAUDE.md 「UI 디자인 철학」 그대로.
+  //   접는 때 = 서비스 · 범위 · 상태 · 검색어 · 들어온 요청만이 바뀐 그 렌더(pausedFor 와 같은 렌더 중 비교 꼴).
+  //   Live 켬 · 끔 · 일시 정지 · 표시 방식은 접지 않는다 — 읽으려고 멈춘 사람이 보던 줄을 잃지 않게.
+  const foldKey = JSON.stringify([service, range, status, q, inboundOnly]);
+  const [shownCount, setShownCount] = useState(LIST_FIRST_ROWS);
+  const [foldedFor, setFoldedFor] = useState(foldKey);
+  if (foldedFor !== foldKey) {
+    setFoldedFor(foldKey);
+    setShownCount(LIST_FIRST_ROWS);
+  }
+  const listShown: DashboardListData | undefined = pausedFrozen ? frozen.list.data : listQuery.data;
+  const listWin = listWindow({
+    received: listShown?.traces.length ?? 0,
+    shownCount,
+    current: listShown?.requestKey === viewKey,
+    nextCursor: listShown?.nextCursor ?? null,
+  });
+  const listRows = listShown?.traces.slice(0, listWin.rows) ?? [];
+  const listRowIds = listRows.map((t) => t.traceId).join(',');
+
   // [R28/UXD-22 · L-08 · L-09] 숨은 알림 — 직전 차트 자리 상태와 알림 글을 상태로 든다(렌더 중 비교 갱신 꼴 ·
   //   렌더 중 ref 쓰기 0 — StrictMode 의 두 번째 렌더가 「안 바뀜」으로 보아 글을 비우는 일을 막는다).
   //   상태가 바뀐 렌더에서만 규칙(UC-R28-19~22)으로 글을 정한다 — 같은 상태가 이어지는 동안 글 그대로.
@@ -521,6 +543,15 @@ export function Dashboard(): ReactNode {
       chartSlotRef.current?.focus();
     }
   }, [blocked]);
+
+  // [R36/AC-R36-05-7] 초점이 있던 줄이나 발치(「더 보기」 · 끝 글)가 다음 그림에서 사라지면(초점이 body 로 떨어짐) 목록 자리 래퍼로.
+  //   「더 보기」가 끝 글로 바뀔 때는 TraceList 가 먼저 끝 글로 옮긴다(자식 효과가 앞섬 → 여기서는 body 가 아니라 지나간다).
+  useEffect(() => {
+    if (blocked) return; // 401 로 숨겨질 때는 위 효과가 차트 자리로 옮긴다
+    if (listFocusInside.current && document.activeElement === document.body) {
+      listSlotRef.current?.focus({ preventScroll: true });
+    }
+  }, [listRowIds, listWin.footer, blocked]);
 
   // FC-R34-6 · 7 — 칸 [Retry] 뒤: 회복이면 칸 틀로 · 다시 실패면 칸 틀 안 첫 단추(없으면 틀)로. 사용자가 밖으로 옮겼으면 안 함.
   //   (정정 표 3 정본 코드 · ErrorState 단추는 401 갈래와 Retry 갈래가 배타라 틀 안 단추는 한 번에 하나뿐)
@@ -653,13 +684,14 @@ export function Dashboard(): ReactNode {
   const renderListSlot = (): ReactNode => {
     if (slot.state === 'ST-10' || slot.state === 'ST-05') return null;
     // [v0.8.0] 차트 일시 정지 중에는 얼린 목록 — 뒤쪽 조회가 실패해도 멈춘 화면을 그대로 둔다(다시 누르면 드러난다).
-    if (chartPaused && frozen !== null) return <TraceList traces={frozen.list.data.traces} />;
-    if (listQuery.isError) {
+    if (!pausedFrozen && listQuery.isError) {
       if (slot.state === 'ST-09') return null;
       return <ErrorState error={listQuery.error} onRetry={retryList} />;
     }
-    if (listQuery.data === undefined) return <LoadingSkeleton variant="list" />;
-    return <TraceList traces={listQuery.data.traces} />;
+    if (listShown === undefined) return <LoadingSkeleton variant="list" />;
+    return (
+      <TraceList traces={listRows} footer={listWin.footer} onShowMore={() => setShownCount((c) => c + LIST_STEP)} />
+    );
   };
 
   // ── 본문 분기 결정 ──────────────────────────────────────────────────────

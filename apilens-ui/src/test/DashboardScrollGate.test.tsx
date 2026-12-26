@@ -58,6 +58,7 @@ vi.mock('../components/LatencyScatter', () => ({
 
 import { Dashboard } from '../pages/Dashboard';
 import { yUpperBound } from '../lib/chartSample';
+import { setDisplayMode } from '../lib/displayMode';
 import { PAGE_SETTLE_MS, SCROLL_LAG_MS, computeScrollWindow } from '../lib/time';
 
 const MIN_1 = 60_000;
@@ -98,6 +99,7 @@ interface Call {
   q: string | null;
   status: string | null;
   rootKind: string | null;
+  cursor: string | null;
   sentAt: number;
 }
 
@@ -139,6 +141,12 @@ function listOk(traces: TraceSummary[], delayMs?: number): Reply {
   return delayMs === undefined ? { status: 200, body } : { status: 200, body, delayMs };
 }
 
+/** 목록 n줄 — 번호가 작을수록 새 요청(from 을 줄이면 새 줄이 앞에 붙고 나머지는 겹친다). */
+function listRows(n: number, nextCursor: string | null = null, from = 0, delayMs?: number): Reply {
+  const traces = Array.from({ length: n }, (_, i) => trace(`r${from + i}`, SEC - (from + i) * 1_000, 5));
+  return { ...listOk(traces, delayMs), body: { traces, nextCursor } };
+}
+
 /** 대표 점 바쁨 — 서버 모양 그대로(503 + 영어 고정 문장 본문 · 설계 §2.1 · G-R28-16). */
 const BUSY: Reply = { status: 503, body: { error: 'trace points query is busy — retry shortly' } };
 const UNAUTHORIZED: Reply = { status: 401, body: { error: 'unauthorized' } };
@@ -152,7 +160,13 @@ interface ApiLog {
 }
 
 /** 두 조회는 각자 replies 를 차례로(마지막 것은 반복) 돌려준다 — 경로 정확 일치로 가른다. */
-function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[]; broken?: Reply[] }): ApiLog {
+function mockApi(opts: {
+  paused?: boolean;
+  points?: Reply[];
+  list?: Reply[];
+  broken?: Reply[];
+  services?: string[];
+}): ApiLog {
   const log: ApiLog = { pointsCalls: [], listCalls: [], brokenCalls: [] };
   const points = opts.points ?? [pointsOk([])];
   const list = opts.list ?? [listOk([])];
@@ -177,6 +191,7 @@ function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[]; bro
       q: u.searchParams.get('q'),
       status: u.searchParams.get('status'),
       rootKind: u.searchParams.get('rootKind'),
+      cursor: u.searchParams.get('cursor'),
       sentAt: Date.now(),
     });
     if (u.pathname === '/v1/maintenance/status') {
@@ -203,7 +218,7 @@ function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[]; bro
       return reply(r);
     }
     if (u.pathname === '/v1/services') {
-      return Promise.resolve(jsonResponse({ services: [{ name: 'svc' }] }));
+      return Promise.resolve(jsonResponse({ services: (opts.services ?? ['svc']).map((name) => ({ name })) }));
     }
     return Promise.resolve(jsonResponse({ error: 'unexpected' }, 500));
   });
@@ -1487,5 +1502,168 @@ describe('DashboardSummary empty title', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     rerender(<DashboardSummary {...base} blocked={false} chartState="ST-01" />);
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+  });
+});
+
+describe('Dashboard — 목록 더 보기', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    chartSpy.mockClear();
+    // 사유: 응답 · 렌더를 waitFor · findBy 로 기다린다 — 경계 시험이 아니다.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    setDisplayMode('address');
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const POINTS = [pointsOk([pt('p', SEC, 12)])];
+  const rowNames = (): string[] =>
+    within(listSlot()).queryAllByRole('listitem').map((li) => li.querySelector('[title]')!.textContent!);
+  const more = (): HTMLElement => within(listSlot()).getByRole('button', { name: '더 보기' });
+  const queryMore = (): HTMLElement | null => within(listSlot()).queryByRole('button', { name: '더 보기' });
+  const END = /모두 보여 드렸어요|건까지 보여 드려요/;
+  /** 그린 줄 수 — 머리의 「최근 k건」과 늘 같아야 한다. */
+  const drawnRows = (): number => {
+    const n = rowNames().length;
+    expect(within(listSlot()).getByText(`최근 ${n}건`)).toBeInTheDocument();
+    return n;
+  };
+
+  // AC-R36-05-2 · 6 · 7 · 12 — 세 상태 모두 받은 묶음 안에서만 펼치고, 초점은 단추에 머물다 끝 글로 간다.
+  it.each([
+    ['Live 켬', '&live=true', false],
+    ['Live 끔', '', false],
+    ['일시 정지', '', true],
+  ] as const)('expandsWithinTheReceivedBatchAndKeepsTheFocus — %s', async (_label, search, pause) => {
+    const log = mockApi({ points: POINTS, list: [listRows(100, 'c')] });
+    renderDashboard(`service=svc&range=1m${search}`);
+    await screen.findByText('최근 10건');
+    if (pause) fireEvent.click(pauseButton());
+    const button = more();
+    button.focus();
+    const calls = log.listCalls.length;
+    const seen: number[] = [drawnRows()];
+    while (queryMore() !== null) {
+      expect(document.activeElement).toBe(button); // 같은 단추 요소에 머문다
+      fireEvent.click(button);
+      seen.push(drawnRows());
+    }
+    expect(seen).toEqual([10, 30, 50, 70, 90, 100]);
+    const end = within(listSlot()).getByText('최근 100건까지 보여 드려요. 더 앞의 요청은 검색어나 범위로 좁혀 주세요.');
+    expect(document.activeElement).toBe(end);
+    expect(log.listCalls.length).toBe(calls);
+    expect(log.listCalls.every((c) => c.cursor === null)).toBe(true);
+  });
+
+  // AC-R36-05-3 — 다섯 조건 모두: 새 응답 전에는 접힌 채 발치가 없고, 새 응답 뒤 처음 줄 수부터 다시.
+  it.each([
+    ['서비스', () => fireEvent.change(screen.getByRole('combobox'), { target: { value: 'svc2' } })],
+    ['범위', () => fireEvent.click(screen.getByRole('button', { name: '5 min' }))],
+    ['상태', () => fireEvent.click(screen.getByRole('button', { name: 'OK' }))],
+    ['검색어', () => fireEvent.change(screen.getByLabelText('이름 또는 주소로 검색'), { target: { value: 'r' } })],
+    ['들어온 요청만', () => fireEvent.click(inboundSwitch())],
+  ] as const)('foldsTheListWhenAConditionChanges — %s', async (_label, change) => {
+    const log = mockApi({ points: POINTS, list: [listRows(25), listRows(40, null, 100, 1_000)], services: ['svc', 'svc2'] });
+    renderDashboard('service=svc&range=1m');
+    await screen.findByText('최근 10건');
+    fireEvent.click(more());
+    expect(drawnRows()).toBe(25);
+    change();
+    await waitFor(() => expect(log.listCalls.length).toBe(2));
+    expect(drawnRows()).toBe(10);
+    expect(queryMore()).toBeNull();
+    expect(within(listSlot()).queryByText(END)).toBeNull();
+    await tick(1_100);
+    await waitFor(() => expect(rowNames()[0]).toBe('GET /r100'));
+    expect(drawnRows()).toBe(10);
+    expect(more()).toBeInTheDocument();
+  });
+
+  // AC-R36-05-4 — Live 응답 셋(앞에 새 줄이 붙고 나머지는 겹침) 동안 펼친 줄 수 유지 · 같은 요청 두 줄 0.
+  it('keepsTheExpandedRowsWhileLiveResponsesFlow', async () => {
+    mockApi({ points: POINTS, list: [listRows(60, null, 9), listRows(60, null, 6), listRows(60, null, 3), listRows(60, null, 0)] });
+    renderDashboard('service=svc&range=1m&live=true');
+    await screen.findByText('최근 10건');
+    fireEvent.click(more());
+    for (const first of ['r6', 'r3', 'r0']) {
+      await tick(5_000);
+      await waitFor(() => expect(rowNames()[0]).toBe(`GET /${first}`));
+      expect(drawnRows()).toBe(30);
+      expect(new Set(rowNames()).size).toBe(30);
+    }
+    fireEvent.click(screen.getByRole('switch', { name: 'Live refresh' })); // Live 를 꺼도 접지 않는다
+    expect(drawnRows()).toBe(30);
+  });
+
+  // AC-R36-05-5 — 멈춘 동안에는 멈춘 때의 목록 안에서 펼쳐진다(뒤에서 새 응답이 와도).
+  it('expandsTheFrozenListWhilePaused', async () => {
+    const log = mockApi({ points: POINTS, list: [listRows(25, null, 5), listRows(30, null, 0)] });
+    renderDashboard('service=svc&range=1m&live=true');
+    await screen.findByText('최근 10건');
+    await screen.findByTestId('mock-chart');
+    fireEvent.click(pauseButton());
+    await tick(5_500);
+    expect(log.listCalls.length).toBeGreaterThanOrEqual(2); // 전제: 뒤에서 새 응답이 왔다
+    fireEvent.click(more());
+    expect(drawnRows()).toBe(25);
+    expect(rowNames()[0]).toBe('GET /r5');
+  });
+
+  // AC-R36-03-8 — 표시 방식은 조회 조건이 아니다: 서버 요청 0 · 일시 정지 유지 · 펼침 유지.
+  it('changesTheDisplayModeWithoutQueryingOrFolding', async () => {
+    const list = listRows(25);
+    (list.body as { traces: TraceSummary[] }).traces[0]!.rootAddress = 'GET /orders/{id}';
+    const log = mockApi({ points: POINTS, list: [list] });
+    renderDashboard('service=svc&range=1m');
+    await screen.findByText('GET /orders/{id}');
+    await screen.findByTestId('mock-chart');
+    fireEvent.click(pauseButton());
+    fireEvent.click(more());
+    const before = [log.pointsCalls.length, log.listCalls.length, log.brokenCalls.length];
+    fireEvent.click(screen.getByRole('button', { name: '이름' }));
+    expect(rowNames()[0]).toBe('GET /r0');
+    await tick(1_000);
+    expect([log.pointsCalls.length, log.listCalls.length, log.brokenCalls.length]).toEqual(before);
+    expect(pauseButton()).toHaveAttribute('aria-pressed', 'true');
+    expect(drawnRows()).toBe(25);
+  });
+
+  // 초점 — 단추가 끝 글 없이 사라지면 목록 자리로. 그 뒤 사용자가 검색 칸으로 옮겼으면 끝 글이 다시 생겨도 빼앗지 않는다.
+  it('keepsTheFocusInTheSearchBoxWhenTheEndTextAppearsLater — 단추 → 8줄 → 검색 칸 → 25줄', async () => {
+    mockApi({ points: POINTS, list: [listRows(60), listRows(8), listRows(25)] });
+    renderDashboard('service=svc&range=1m&live=true');
+    await screen.findByText('최근 10건');
+    fireEvent.click(more()); // 펼침 30 — 뒤에 올 25줄이 곧장 끝 글을 그린다
+    more().focus();
+    await tick(5_000);
+    await waitFor(() => expect(drawnRows()).toBe(8));
+    expect(document.activeElement).toBe(listSlot());
+    const search = screen.getByLabelText('이름 또는 주소로 검색');
+    act(() => search.focus());
+    await tick(5_000);
+    await waitFor(() => expect(within(listSlot()).getByText(END)).toBeInTheDocument());
+    expect(document.activeElement).toBe(search);
+  });
+
+  // 초점 — 초점이 있던 줄이 흐르다 빠지거나 끝 글이 단추로 되돌아가면 목록 자리로(body 로 떨어지지 않음).
+  it('movesTheFocusToTheListSlotWhenTheFocusedRowOrEndTextDisappears', async () => {
+    mockApi({ points: POINTS, list: [listRows(25), listRows(25, null, 25), listRows(100)] });
+    renderDashboard('service=svc&range=1m&live=true');
+    await screen.findByText('최근 10건');
+    within(listSlot()).getAllByRole('link')[3]!.focus();
+    await tick(5_000);
+    await waitFor(() => expect(rowNames()[0]).toBe('GET /r25'));
+    expect(document.activeElement).toBe(listSlot());
+
+    more().focus();
+    fireEvent.click(more());
+    expect(document.activeElement).toBe(within(listSlot()).getByText('조건에 맞는 요청을 모두 보여 드렸어요.'));
+    await tick(5_000);
+    await waitFor(() => expect(drawnRows()).toBe(30));
+    expect(more()).toBeInTheDocument();
+    expect(document.activeElement).toBe(listSlot());
   });
 });

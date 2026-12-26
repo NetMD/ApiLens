@@ -22,6 +22,10 @@ export const PREVIEW_INPUT_DEBOUNCE_MS = 400;
 /** Phase R12 (FR-C2): 검색어 길이 cap (설계 §6.3 — FE maxLength. BE 는 파라미터 바인딩이라 길이 무해). */
 export const OPERATION_QUERY_MAX_LENGTH = 200;
 
+/** [R36/AC-R36-05-1 · 2] 대시보드 목록 — 처음 그리는 줄 수와 「더 보기」 한 번에 늘리는 줄 수(받은 묶음 안에서만 · UXD-R36-11). */
+export const LIST_FIRST_ROWS = 10;
+export const LIST_STEP = 20;
+
 /**
  * [R35 · DD-R35-18 · CM-R35-16] Services 「상태 기준」 문턱(열림 — DQ-R35-2 기본값 (가) · 숫자를 싣는다).
  * 서버 `TraceQueryRepository` 의 ACTIVE_THRESHOLD_MS · STALE_THRESHOLD_MS 와 같은 값이 여기 한 벌 더 있다 —

@@ -1,5 +1,5 @@
-// 목록 카드 — 줄 글자(주소 / 이름).
-import { afterEach, describe, expect, it } from 'vitest';
+// 목록 카드 — 줄 글자(주소 / 이름) · 발치(더 보기 · 끝 글).
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { TraceList } from '../components/TraceList';
@@ -34,7 +34,11 @@ describe('TraceList', () => {
   it('showsTheAddressWhereItExistsAndTheOldNameElsewhere', () => {
     const { container } = render(
       <MemoryRouter>
-        <TraceList traces={[trace('a', { rootAddress: 'GET /orders/{id}' }), trace('b', { rootAddress: null }), trace('c')]} />
+        <TraceList
+          traces={[trace('a', { rootAddress: 'GET /orders/{id}' }), trace('b', { rootAddress: null }), trace('c')]}
+          footer="none"
+          onShowMore={vi.fn()}
+        />
       </MemoryRouter>,
     );
     const old = [
@@ -45,5 +49,20 @@ describe('TraceList', () => {
     expect(container.innerHTML).not.toContain('undefined');
     act(() => setDisplayMode('name'));
     expect(labels()).toEqual([['OrderController#a', 'com.acme.OrderController#a\nGET /orders/{id}'], ...old]);
+  });
+
+  // AC-R36-05-6 — 발치는 한 번에 하나. 끝 글의 수 = 그린 줄 수(받은 줄을 다 그린 때만 보인다).
+  it.each([
+    ['none', null],
+    ['endNone', '조건에 맞는 요청을 모두 보여 드렸어요.'],
+    ['endMore', '최근 2건까지 보여 드려요. 더 앞의 요청은 검색어나 범위로 좁혀 주세요.'],
+  ] as const)('showsOneFooterAtATime — %s', (footer, text) => {
+    render(
+      <MemoryRouter>
+        <TraceList traces={[trace('a'), trace('b')]} footer={footer} onShowMore={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('list').nextElementSibling?.textContent ?? null).toBe(text);
   });
 });
