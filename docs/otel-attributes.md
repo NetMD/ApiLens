@@ -13,15 +13,16 @@ agent가 이 명세를 따라야 UI 측 표시 로직이 깔끔해진다.
 
 | 키                   | 타입   | 예시                  | 설명                                 |
 | -------------------- | ------ | --------------------- | ------------------------------------ |
-| `http.method`        | string | `"POST"`              | 메서드                               |
-| `http.url`           | string | `"/api/orders/42"`    | full path or full URL (운영자 가독성) |
+| `http.method`        | string | `"POST"`              | 메서드 — SERVER 는 흐름의 맨 위 구간에만 |
+| `http.url`           | string | `"/api/orders/42"`    | (SERVER) 값이 든 실제 경로만 — 스킴 · 호스트 · 쿼리 문자열 없음 · (CLIENT) 스킴 · 호스트 · 포트 · 경로 |
 | `server.address`     | string | `"192.0.2.39"`        | (CLIENT) 부른 상대 호스트 — IPv6 는 괄호 없이 |
 | `server.port`        | int    | `1234`, `443`         | (CLIENT) 부른 상대 포트 — URL 에 없으면 스킴 기본값(http 80 · https 443) · 그 밖 스킴은 키 없음 · `http.url` 에는 기본 포트를 채우지 않음 |
-| `http.route`         | string | `"/api/orders/{id}"`  | 라우트 패턴 (path variable 추상화)   |
+| `http.route`         | string | `"/api/orders/{id}"`  | (SERVER) 경로 틀 — 값 자리를 `{id}` 처럼 비운 꼴 · 앱 경로 머리(context path) 포함 |
 | `http.status_code`   | int    | `200`, `500`          | 응답 상태                            |
 
-(SERVER) `http.url`은 query string 포함해도 OK 단, 마스킹 룰이 query에는 적용되지 **않음**
-주의 (현재 마스킹은 payload 본문만). PII가 URL에 들어가면 별도 처리 필요.
+**SERVER span 의 `http.method` · `http.url` · `http.route` 는 v0.13.0 부터 agent 가 흐름의 맨 위 구간에만 채웁니다.** `http.url` 은 실제 경로만 담습니다 — 쿼리 문자열과 `;` 뒤 경로 매개변수는 빼고, 요청 헤더는 읽지 않습니다. 현재 마스킹은 payload 본문에만 걸리므로 **경로에 넣은 값은 가려지지 않은 채 저장되고 보입니다.** 값마다 2,048자를 넘으면 잘립니다. 경로 틀을 얻지 못한 요청에는 `http.route` 가 없고 메서드와 실제 경로만 남습니다.
+
+**화면과 검색이 쓰는 주소는 맨 위 SERVER 구간의 `http.method` 와 `http.route` 를 빈칸 하나로 이은 글자입니다**(`POST /api/orders/{id}`). 수집기가 받을 때 만들고, `http.url` 로 대신 채우지 않습니다. 메서드는 대문자 영문 16자까지, 경로 틀은 `/` 로 시작하는 512자까지이고 `?` · `#` · 제어 문자 · 줄 끝 문자가 없어야 합니다. 하나라도 어긋나면 주소를 비우고 그 요청은 이름으로 보입니다(구간 속성은 받은 그대로 저장합니다). 수집기는 모양만 봅니다 — 다른 프로그램이 `http.route` 에 값이 든 경로를 넣어 보내면 그 글자가 그대로 주소가 됩니다.
 
 **CLIENT span 의 `http.url` 은 스킴 · 호스트 · 포트 · 경로만 담습니다**(ApiLens agent 가 보낸 기록 기준 — 서버는 속성을 검사 · 마스킹하지 않습니다) — 쿼리 · 프래그먼트 · 사용자 정보는 agent 가 보내기 전에 뺍니다. 경로(`;` 뒤 경로 매개변수 포함)는 마스킹을 거치지 않으므로 경로에 넣은 값은 그대로 보입니다.
 
