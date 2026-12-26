@@ -53,6 +53,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -263,6 +269,124 @@ class IngestServiceSummaryPromotionTest {
         assertEquals(2, spanRowCount("t-empty-aggregate"), "span 은 그대로 커밋돼 있다");
     }
 
+    // ─── 뿌리 주소 · 종류 (R36) ──────────────────────────────────────────────
+
+    /**
+     * R36/AC-R36-02-14 verbatim: "채워진 주소 · 종류가 늦게 끝난 요약 쓰기로 낡은 값이 되지 않는다".
+     *
+     * <p>두 수신이 <b>두 스레드 · 두 연결</b>에서 진짜로 겹친다: 자식만 본 수신이 요약의 두 읽기를 끝내고 쓰기 앞에서
+     * 멈춘 사이에 뿌리가 실린 수신이 읽는다. 짝수 회는 뿌리 쪽이 다 끝난 뒤 자식 쪽이 쓰고(차례 고정), 홀수 회는 둘이
+     * 같은 순간에 쓴다(어느 쪽이 나중이든 결과가 같아야 한다).
+     */
+    @Test
+    void keepsTheRootAddressWhenAChildOnlySummaryWriteOverlaps() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            String traceId = "t-overlap-" + round;
+            CountDownLatch childHasRead = new CountDownLatch(1);
+            CountDownLatch rootHasWritten = new CountDownLatch(1);
+            CyclicBarrier writeTogether = new CyclicBarrier(2);
+            boolean together = round % 2 == 1;
+
+            IngestService childSide = newService();
+            injectJdbc(childSide, new BeforeSummaryWriteJdbc(dataSource, () -> {
+                childHasRead.countDown();
+                if (together) {
+                    writeTogether.await(10, TimeUnit.SECONDS);
+                } else {
+                    assertTrue(rootHasWritten.await(10, TimeUnit.SECONDS), "뿌리 쪽 쓰기가 끝나지 않았다");
+                }
+            }));
+            IngestService rootSide = newService();
+            injectJdbc(rootSide, new BeforeSummaryWriteJdbc(dataSource, () -> {
+                if (together) {
+                    writeTogether.await(10, TimeUnit.SECONDS);
+                }
+            }));
+
+            try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+                Future<?> child = pool.submit(() -> childSide.ingest(new IngestRequest(List.of(
+                        span(traceId, "c", "r", SpanKind.INTERNAL, 1_005L, "child", null)))));
+                assertTrue(childHasRead.await(10, TimeUnit.SECONDS), "전제: 자식 쪽이 먼저 읽었다");
+                rootSide.ingest(new IngestRequest(List.of(
+                        span(traceId, "r", null, SpanKind.SERVER, 1_000L, "root", route("GET", "/orders/{id}")))));
+                rootHasWritten.countDown();
+                child.get(20, TimeUnit.SECONDS);
+            }
+
+            assertEquals(0L, childSide.traceSummaryDeferredCount() + rootSide.traceSummaryDeferredCount(),
+                    "전제: 두 요약 쓰기가 모두 실제로 일어났다");
+            assertEquals("GET /orders/{id}|SERVER", rootColumns(traceId), "회차 " + round);
+        }
+    }
+
+    /**
+     * 설계 정정 §3.4 — 뿌리를 본 쓰기는 이름 · 주소 · 종류를 <b>같은 뿌리 행</b>에서 쓴다. 다른 송신자가 뿌리를 둘 보내
+     * 고른 뿌리가 바뀌면 앞 뿌리의 주소가 남지 않는다(null 로 바뀐다).
+     */
+    @Test
+    void replacesTheAddressWhenAnEarlierRootWithoutAnAddressArrives() {
+        service.ingest(new IngestRequest(List.of(
+                span("t-two-roots", "r1", null, SpanKind.SERVER, 1_000L, "server-root", route("GET", "/a")))));
+        assertEquals("GET /a|SERVER", rootColumns("t-two-roots"));
+
+        service.ingest(new IngestRequest(List.of(
+                span("t-two-roots", "r0", null, SpanKind.INTERNAL, 900L, "internal-root", null))));
+
+        assertEquals("null|INTERNAL", rootColumns("t-two-roots"));
+        assertEquals("internal-root", rootOperation("t-two-roots"));
+    }
+
+    /**
+     * R36/AC-R36-02-5 verbatim: "주소를 만들 조건이 안 되면 비운다" · R36/AC-R36-02-6 "모양이 주소답지 않은 값은 주소가
+     * 되지 않고, 저장된 구간 속성은 받은 그대로다" · R36/AC-R36-07-2(512자를 넘는 경로 틀은 비운다).
+     */
+    @Test
+    void leavesTheAddressEmptyUnlessTheServerRootCarriesAMethodAndARouteTemplate() throws Exception {
+        record Case(String id, SpanKind kind, Map<String, Object> attributes, String expected) {
+        }
+        List<Case> cases = List.of(
+                new Case("server", SpanKind.SERVER, route("POST", "/orders/{id}"), "POST /orders/{id}|SERVER"),
+                new Case("client", SpanKind.CLIENT, route("GET", "/x"), "null|CLIENT"),
+                new Case("db", SpanKind.DB, route("GET", "/x"), "null|DB"),
+                new Case("internal", SpanKind.INTERNAL, route("GET", "/x"), "null|INTERNAL"),
+                new Case("no-attributes", SpanKind.SERVER, null, "null|SERVER"),
+                new Case("no-method", SpanKind.SERVER, Map.of("http.route", "/x"), "null|SERVER"),
+                new Case("no-route", SpanKind.SERVER, Map.of("http.method", "GET", "http.url", "/x/42"), "null|SERVER"),
+                new Case("route-not-text", SpanKind.SERVER, Map.of("http.method", "GET", "http.route", 42), "null|SERVER"),
+                new Case("no-slash", SpanKind.SERVER, route("GET", "orders"), "null|SERVER"),
+                new Case("query", SpanKind.SERVER, route("GET", "/x?a=1"), "null|SERVER"),
+                new Case("fragment", SpanKind.SERVER, route("GET", "/x#a"), "null|SERVER"),
+                new Case("control", SpanKind.SERVER, route("GET", "/x\ny"), "null|SERVER"),
+                new Case("too-long", SpanKind.SERVER, route("GET", "/" + "a".repeat(512)), "null|SERVER"));
+        for (Case c : cases) {
+            service.ingest(new IngestRequest(List.of(
+                    span("t-" + c.id(), "r", null, c.kind(), 1_000L, "op", c.attributes()))));
+
+            assertEquals(c.expected(), rootColumns("t-" + c.id()), c.id());
+            String stored = jdbc.queryForObject("SELECT attributes_json FROM spans WHERE trace_id = ?",
+                    String.class, "t-" + c.id());
+            assertEquals(c.attributes(), stored == null ? null : mapper.readValue(stored, Map.class),
+                    c.id() + " — 구간 속성은 받은 그대로");
+        }
+    }
+
+    /**
+     * R36/AC-R36-07-1 verbatim: "아주 긴 이름이 와도 묶음은 받아들이고, 요약 표의 이름 길이에 끝이 있다" — 상한과 같으면
+     * 그대로 · 한 글자 넘으면 요약 표에서만 잘린다(구간 표는 받은 그대로).
+     */
+    @Test
+    void capsTheNameOnlyInTheSummaryRow() {
+        for (int length : new int[]{1_000, 1_001}) {
+            String name = "n".repeat(length);
+            service.ingest(new IngestRequest(List.of(
+                    span("t-name-" + length, "r", null, SpanKind.INTERNAL, 1_000L, name, null))));
+
+            assertEquals("n".repeat(1_000), rootOperation("t-name-" + length));
+            assertEquals(name, jdbc.queryForObject("SELECT operation_name FROM spans WHERE trace_id = ?",
+                    String.class, "t-name-" + length));
+        }
+    }
+
     // ─── B-01 · 로그 위생 경계값 (§5.2 위임 본문 선흡수) ──────────────────────
 
     /**
@@ -334,6 +458,32 @@ class IngestServiceSummaryPromotionTest {
                 commitOn(externalUrl);                                  // ② 그 뒤 외부 커밋 — 스냅샷이 낡는다
             }
             return result;
+        }
+    }
+
+    /** 요약의 <b>두 읽기 뒤 · 쓰기 바로 앞</b>에 할 일을 끼우는 대역 — 두 수신의 차례를 짓는다. */
+    private static final class BeforeSummaryWriteJdbc extends JdbcTemplate {
+        interface Step {
+            void run() throws Exception;
+        }
+
+        private final Step beforeWrite;
+
+        BeforeSummaryWriteJdbc(DataSource dataSource, Step beforeWrite) {
+            super(dataSource);
+            this.beforeWrite = beforeWrite;
+        }
+
+        @Override
+        public int update(String sql, Object... args) throws DataAccessException {
+            if (sql.contains("INSERT OR REPLACE INTO traces")) {
+                try {
+                    beforeWrite.run();
+                } catch (Exception e) {
+                    throw new IllegalStateException("차례 맞추기 실패", e);
+                }
+            }
+            return super.update(sql, args);
         }
     }
 
@@ -483,6 +633,27 @@ class IngestServiceSummaryPromotionTest {
                     null, List.<Payload>of()));
         }
         return new IngestRequest(spans);
+    }
+
+    private static Span span(String traceId, String id, String parentId, SpanKind kind, long start, String name,
+                             Map<String, Object> attributes) {
+        return new Span(traceId + "-" + id, traceId, parentId == null ? null : traceId + "-" + parentId,
+                "svc", name, kind, start, start + 10, SpanStatus.OK, attributes, List.<Payload>of());
+    }
+
+    private static Map<String, Object> route(String method, String route) {
+        return Map.of("http.method", method, "http.route", route);
+    }
+
+    /** {@code root_address|root_kind} — 값이 없으면 {@code null} 글자. */
+    private String rootColumns(String traceId) {
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT root_address, root_kind FROM traces WHERE trace_id = ?", traceId);
+        return row.get("root_address") + "|" + row.get("root_kind");
+    }
+
+    private String rootOperation(String traceId) {
+        return jdbc.queryForObject("SELECT root_operation FROM traces WHERE trace_id = ?", String.class, traceId);
     }
 
     private int spanRowCount(String traceId) {

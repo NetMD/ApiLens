@@ -27,7 +27,9 @@ import org.sqlite.SQLiteDataSource;
 import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -150,22 +152,41 @@ class V4MigrationTest {
                 "aggregate columns must never be added to services (V2 guard)");
     }
 
+    /** [Phase R36] R36/AC-R36-02-1 — V8 은 열 둘을 더할 뿐이다: 옛 요약 행의 옛 열은 그대로, 새 두 열은 값 없음. */
+    @Test
+    void keepsExistingTraceRowsWithNullRootColumnsAfterV8() {
+        migrateTo("7");
+        jdbc.update("INSERT INTO traces (trace_id, root_operation, service_name, start_time, duration_ms, "
+                + "status, span_count, service_count, has_error, received_at) "
+                + "VALUES ('t-old', 'com.acme.A#b', 'svc', 1000, 7, 'ERROR', 3, 1, 1, 2000)");
+        Map<String, Object> before = jdbc.queryForMap("SELECT * FROM traces WHERE trace_id = 't-old'");
+
+        migrateAll();
+
+        Map<String, Object> after = new LinkedHashMap<>(jdbc.queryForMap("SELECT * FROM traces WHERE trace_id = 't-old'"));
+        assertTrue(after.containsKey("root_address") && after.containsKey("root_kind"), "V8 adds both root columns");
+        assertNull(after.remove("root_address"), "pre-V8 rows have no address");
+        assertNull(after.remove("root_kind"), "pre-V8 rows have no kind");
+        assertEquals(before, after, "V8 must not touch any pre-existing column of an old row");
+    }
+
     @Test
     void recordsAllAppliedMigrations() {
         migrateAll();
 
-        // V1~V7 이 모두 적용됐다는 것 자체가 "기존 파일 내용 무변경(체크섬 유지)" 의 증명이다.
+        // V1~V8 이 모두 적용됐다는 것 자체가 "기존 파일 내용 무변경(체크섬 유지)" 의 증명이다.
         // [Phase R20] R20/AC-03-4 — V5(service_instrument_configs) 추가로 4 → 5. V1~V4 파일은
         //   주석 한 글자도 무수정(불변식 7) — migrate 성공 자체가 체크섬 보존의 증명.
         // [Phase R25] AC-25-08-1 — R25 가 V6(payload_bodies) · V7(sql_statements) 을 더해 5 → 7.
         //   V1~V5 파일은 이번에도 주석 한 글자까지 무수정이다. 단언의 뜻은 안 바꿨다.
         //   ★메서드 이름에서 숫자를 뺐다(recordsFourAppliedMigrations → recordsAllAppliedMigrations):
         //   이름에 숫자를 넣은 것이 두 세대(4→5→7) 낡음의 원인이라, 빼면 다음에 또 낡지 않는다.
+        // [Phase R36] R36/AC-R36-02-3 — V8(요약 표에 열 둘) 추가로 7 → 8. V1~V7 파일은 무수정.
         Integer applied = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1 AND version IS NOT NULL",
                 Integer.class);
         assertNotNull(applied);
-        assertEquals(7, applied.intValue(), "V1~V7 must all apply cleanly");
+        assertEquals(8, applied.intValue(), "V1~V8 must all apply cleanly");
     }
 
     private int count(String sql) {

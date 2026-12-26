@@ -19,6 +19,7 @@ import io.apilens.common.IngestRequest;
 import io.apilens.common.Payload;
 import io.apilens.common.RegexTimeoutException;
 import io.apilens.common.Span;
+import io.apilens.common.SpanKind;
 import io.apilens.server.masking.MaskingEngineHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,6 +30,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -120,6 +122,13 @@ public class IngestService {
     //   라운드로 이연. CLAUDE.md 'Build 설정 lessons §1'(shadow jar relocate 함정) 인용.
     private static final String AGENT_HELLO_OPERATION = "agent.startup";
     private static final String AGENT_VERSION_ATTRIBUTE = "apilens.agent.version";
+
+    // [Phase R36] R36/AC-R36-02-4 — 뿌리 구간에서 주소를 만들 때 읽는 두 속성(OTel 이름 · 경로 틀은 값이 안 든 꼴).
+    //   실제 경로(http.url)는 읽지 않는다 — 사용자 명시 비협상 결정(UD-R36-3 「실제 경로는 상세에만」).
+    private static final String HTTP_METHOD_ATTRIBUTE = "http.method";
+    private static final String HTTP_ROUTE_ATTRIBUTE = "http.route";
+    private static final TypeReference<Map<String, Object>> ATTRIBUTES_TYPE = new TypeReference<>() {
+    };
 
     // [Phase R24] R24/FR-05 — 끊겼다 이어진 구간을 로그 한 줄로 남기는 임계.
     //   ★이 값 **미만**의 공백에서는 아무 줄도 안 찍는다. 그리고 이것은 **일이 벌어진 뒤에 남기는
@@ -912,6 +921,23 @@ public class IngestService {
     }
 
     private void upsertTraceSummary(String traceId, List<Span> batchSpans, long receivedAt) {
+        SummaryFacts facts = readSummaryFacts(traceId);
+        if (facts != null) {
+            writeSummary(facts, receivedAt);
+        }
+    }
+
+    /**
+     * [Phase R36] R36/AC-R36-02-4 · 02-14 — 요약 한 행에 쓸 값. {@code rootSeen} = 고른 행이 진짜 뿌리
+     * ({@code parent_span_id IS NULL})인가. 거짓이면 주소 · 종류는 「모름」이지 「없음」이 아니다.
+     */
+    private record SummaryFacts(String traceId, String rootOperation, String serviceName, long startTime, long durationMs,
+                                boolean hasError, int spanCount, int serviceCount,
+                                boolean rootSeen, String rootAddress, String rootKind) {
+    }
+
+    /** 요약의 두 읽기(집계 · 대표 span). 집계가 비면 세고 경고한 뒤 {@code null} — 쓰기를 건너뛴다. */
+    private SummaryFacts readSummaryFacts(String traceId) {
         // 같은 trace의 spans가 여러 batch로 나눠 들어와도 traces 요약은 항상 전체 상태를
         // 반영하도록 spans 테이블을 다시 집계. (이번 batch도 이미 INSERT OR REPLACE 됨.)
         // sample-app 검증에서 SpanSender의 poll-arrival 즉시 drain 패턴이 매 advice exit마다
@@ -934,7 +960,7 @@ public class IngestService {
 
         Map<String, Object> rootInfo = jdbc.queryForMap(
                 """
-                        SELECT operation_name, service_name FROM spans
+                        SELECT operation_name, service_name, parent_span_id, span_kind, attributes_json FROM spans
                         WHERE trace_id = ?
                         ORDER BY (CASE WHEN parent_span_id IS NULL THEN 0 ELSE 1 END) ASC,
                                  start_time ASC
@@ -959,7 +985,7 @@ public class IngestService {
             log.warn("trace summary deferred (self-heal only if more spans arrive for this trace): traceId={}"
                             + " reason=empty-aggregate deferredTotal={}",
                     sanitizeForLog(traceId), traceSummaryDeferred.get());
-            return;
+            return null;
         }
 
         long startTime = ((Number) aggregate.get("min_start")).longValue();
@@ -971,24 +997,84 @@ public class IngestService {
                 : ((Number) aggregate.get("error_count")).longValue();
         boolean hasError = errorCount > 0;
 
+        // [Phase R36] R36/AC-R36-02-5 — 뿌리를 못 봤으면(고른 행에 부모가 있으면) 종류 · 주소를 만들지 않는다.
+        boolean rootSeen = rootInfo.get("parent_span_id") == null;
+        String rootKind = rootSeen ? (String) rootInfo.get("span_kind") : null;
+        String rootAddress = SpanKind.SERVER.name().equals(rootKind)
+                ? rootAddressOf((String) rootInfo.get("attributes_json"))
+                : null;
+        return new SummaryFacts(
+                traceId,
+                RootAddress.capName((String) rootInfo.get("operation_name")),
+                (String) rootInfo.get("service_name"),
+                startTime,
+                endTime - startTime,
+                hasError,
+                spanCount,
+                serviceCount,
+                rootSeen,
+                rootAddress,
+                rootKind
+        );
+    }
+
+    /**
+     * [Phase R36] R36/AC-R36-02-14 · R36/AC-R36-02-16 — 요약 쓰기 한 문장(자동 커밋 · 읽기가 먼저인 트랜잭션으로 묶지 않는다).
+     *
+     * <p>★두 새 열의 규칙(설계 정정 §3.4): 진짜 뿌리를 <b>못 봤으면 있던 값</b>, 봤으면 그 뿌리의 값이다(null 이어도 그대로
+     * 쓴다). 그래서 자식만 본 쓰기가 뿌리를 본 쓰기보다 늦게 끝나도 주소 · 종류가 지워지지 않고, 뿌리를 본 쓰기는 이름 ·
+     * 주소 · 종류를 같은 뿌리 행에서 쓴다. 있던 값은 이 문장 안에서 읽으므로 그 문장의 쓰기 잠금 안에서 읽힌다.
+     *
+     * <p>한계:
+     * <ol>
+     *   <li>옛 열(이름 · 구간 수 · 걸린 시간)은 지금처럼 늦게 끝난 쓰기의 값이 남을 수 있다 — 전부터 있던 일이고 넓히지
+     *       않았다.</li>
+     *   <li>뿌리가 실린 마지막 수신의 요약 쓰기가 실패하면 그 요청은 주소 없이 남고, 같은 요청의 구간이 더 올 때만
+     *       고쳐진다(R36/AC-R36-02-15).</li>
+     *   <li>우리 agent 의 기록에서 틀리는 방향은 주소가 비는 쪽이다. 다른 송신자가 한 요청 id 에 뿌리를 둘 보내면 이름 ·
+     *       주소 · 종류는 고른 뿌리 하나의 것이다.</li>
+     *   <li>새 수집기로 쓰는 동안의 규칙이다. 옛 jar 로 되돌린 동안 다시 쓴 요약 행은 두 열이 NULL 이다 — 예상한 값.</li>
+     * </ol>
+     */
+    private void writeSummary(SummaryFacts facts, long receivedAt) {
+        int rootSeen = facts.rootSeen() ? 1 : 0;
         jdbc.update(
                 """
                         INSERT OR REPLACE INTO traces (
                             trace_id, root_operation, service_name, start_time, duration_ms,
-                            status, span_count, service_count, has_error, received_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            status, span_count, service_count, has_error, received_at, root_address, root_kind
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                            CASE WHEN ? = 1 THEN ? ELSE (SELECT root_address FROM traces WHERE trace_id = ?) END,
+                            CASE WHEN ? = 1 THEN ? ELSE (SELECT root_kind FROM traces WHERE trace_id = ?) END)
                         """,
-                traceId,
-                rootInfo.get("operation_name"),
-                rootInfo.get("service_name"),
-                startTime,
-                endTime - startTime,
-                hasError ? "ERROR" : "OK",
-                spanCount,
-                serviceCount,
-                hasError ? 1 : 0,
-                receivedAt
+                facts.traceId(),
+                facts.rootOperation(),
+                facts.serviceName(),
+                facts.startTime(),
+                facts.durationMs(),
+                facts.hasError() ? "ERROR" : "OK",
+                facts.spanCount(),
+                facts.serviceCount(),
+                facts.hasError() ? 1 : 0,
+                receivedAt,
+                rootSeen, facts.rootAddress(), facts.traceId(),
+                rootSeen, facts.rootKind(), facts.traceId()
         );
+    }
+
+    /** [Phase R36] R36/AC-R36-02-5 — 저장된 뿌리 구간 속성에서 주소를 만든다. 속성을 못 읽으면 주소 없음(적재는 계속). */
+    private String rootAddressOf(String attributesJson) {
+        if (attributesJson == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> attributes = mapper.readValue(attributesJson, ATTRIBUTES_TYPE);
+            return attributes == null
+                    ? null
+                    : RootAddress.of(attributes.get(HTTP_METHOD_ATTRIBUTE), attributes.get(HTTP_ROUTE_ATTRIBUTE));
+        } catch (JacksonException e) {
+            return null;
+        }
     }
 
     /**
