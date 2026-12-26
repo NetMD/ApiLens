@@ -220,6 +220,13 @@ describe('Dashboard — 끊긴 요청 칸 · 요약 세 칸', () => {
     expect(labels()).toEqual([plain, ['OrderController#get1', 'com.acme.OrderController#get1\nGET /orders/{id}/1']]);
   });
 
+  // AC-R36-03-13 — 좁은 창(한 열)에서 긴 주소의 온 길이가 격자 열을 늘리지 않게 하는 전제. 실제 폭은 브라우저로 본다.
+  it('letsTheSlotColumnShrinkBelowALongAddress — 칸 틀 min-w-0', async () => {
+    mockApi();
+    renderDashboard();
+    expect((await screen.findByTestId('broken-slot')).parentElement).toHaveClass('min-w-0');
+  });
+
   // QR-R34-3-2 · AC-R34-02-14 — 오류 0 이던 창에 첫 오류 → 최대 「대표 점 주기 + 두 응답 시간」 안에 칸에 보인다
   //   (Dashboard.tsx 문지기 주석 · DD-R34-2). 응답 시간 0 인 모의라 상한 = 대표 점 주기 5초 + 여유 0.5초.
   it('showsTheFirstErrorInTheSlotWithinOnePointsCycle — 오류 0 → 1 이 5.5초 안에 칸 행', async () => {

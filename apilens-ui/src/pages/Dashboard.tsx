@@ -742,7 +742,8 @@ export function Dashboard(): ReactNode {
           <div className="min-w-0">
             <ScatterLegend dotsShown={scatterShown} notice={notice} announcement={announcement} />
           </div>
-          <div className="mt-2.5 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:mt-0">
+          {/* [R36/AC-R36-03-13] min-w-0 이 없으면 1280px 미만(한 열)에서 끝 줄임 글의 온 길이만큼 열이 늘어 차트까지 화면 밖으로 밀린다. */}
+          <div className="mt-2.5 min-w-0 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:mt-0">
             <BrokenRequestsCard
               kind={brokenKind}
               rows={brokenRows}
