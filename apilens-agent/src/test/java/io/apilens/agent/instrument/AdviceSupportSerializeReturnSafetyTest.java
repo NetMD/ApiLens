@@ -28,9 +28,11 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Array;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -313,6 +315,44 @@ class AdviceSupportSerializeReturnSafetyTest {
         assertEquals("{\"arg0\":[\"c\"]}", args(Set.of("c")));
     }
 
+    /** 한 번만 읽히거나 읽으면 저장 · 연결이 깨지는 호스트 타입 → 기록이 끝난 뒤 호스트가 부르는 메서드. */
+    private static final Map<String, String> READ_ONCE_TYPES = Map.of(
+            "java.nio.file.DirectoryStream", "iterator", "java.sql.Blob", "getBinaryStream",
+            "javax.sql.XADataSource", "getXAConnection", "javax.sql.ConnectionPoolDataSource", "getPooledConnection",
+            "org.apache.commons.csv.CSVParser", "getRecords", "org.apache.poi.ss.usermodel.Workbook", "getInternalWorkbook",
+            "org.apache.poi.ss.usermodel.Sheet", "getWorkbook", "org.apache.poi.ss.usermodel.Row", "getSheet",
+            "org.apache.poi.ss.usermodel.Cell", "getSheet");
+
+    /**
+     * 기록된 뒤에도 호스트의 첫 읽기가 된다 — 폴더 목록은 실물이고, 나머지는 두 번째 부름에 던지는 대역이라 agent 가 한 번만
+     * 읽어도 호스트가 실패한다. POI · commons-csv 는 이름만 같은 대역이다(새 의존성 0).
+     */
+    @Test
+    void leavesReadOnceObjectsUsableForTheHost(@TempDir Path dir) throws Exception {
+        Map<String, String> broken = new TreeMap<>();
+        for (Map.Entry<String, String> each : READ_ONCE_TYPES.entrySet()) {
+            Class<?> type = each.getKey().startsWith("java") ? Class.forName(each.getKey())
+                    : new ByteBuddy().makeInterface().name(each.getKey())
+                            .defineMethod(each.getValue(), Object.class, Visibility.PUBLIC).withoutCode()
+                            .make().load(getClass().getClassLoader()).getLoaded();
+            for (Map.Entry<String, BiFunction<Object, Object, String>> slot : SLOTS.entrySet()) {
+                Object value = type == DirectoryStream.class ? Files.newDirectoryStream(dir)
+                        : counting(type, new AtomicInteger(), 1);
+                String body = String.valueOf(slot.getValue().apply(value, null));
+                String outcome = body.contains("[skipped:") ? "" : "자리표 없음 ";
+                try {
+                    type.getMethod(each.getValue()).invoke(value);
+                } catch (InvocationTargetException e) {
+                    outcome += "호스트가 받은 예외 " + e.getCause();
+                }
+                if (!outcome.isEmpty()) {
+                    broken.put(each.getKey() + " @ " + slot.getKey(), outcome);
+                }
+            }
+        }
+        assertEquals(Map.of(), broken, "잰 자리 " + READ_ONCE_TYPES.size() * SLOTS.size());
+    }
+
     private record Dto(String title, Object file) {
     }
 
@@ -364,6 +404,11 @@ class AdviceSupportSerializeReturnSafetyTest {
 
     /** {@code type} 의 대역 — {@code Object} 의 메서드를 뺀 부름을 센다. */
     private static Object counting(Class<?> type, AtomicInteger count) {
+        return counting(type, count, Integer.MAX_VALUE);
+    }
+
+    /** {@code limit} 번을 넘겨 부르면 던진다 — 한 번만 읽히는 호스트 객체의 대역. */
+    private static Object counting(Class<?> type, AtomicInteger count, int limit) {
         return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, values) -> {
             if (method.getDeclaringClass() == Object.class) {
                 return switch (method.getName()) {
@@ -372,7 +417,9 @@ class AdviceSupportSerializeReturnSafetyTest {
                     default -> "double";
                 };
             }
-            count.incrementAndGet();
+            if (count.incrementAndGet() > limit) {
+                throw new IllegalStateException("already read");
+            }
             Class<?> result = method.getReturnType();
             return result.isPrimitive() && result != void.class ? Array.get(Array.newInstance(result, 1), 0) : null;
         });
