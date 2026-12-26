@@ -17,6 +17,7 @@ package io.apilens.agent.instrument.context;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -119,6 +120,13 @@ public final class TraceContext {
         public final String operationName;
         public final String spanKind;
         public final long startMillis;
+
+        /**
+         * [Phase R36] R36/AC-R36-01-1 — 들어온 요청에서 읽은 속성(메서드 · 실제 경로 · 경로 틀). 뿌리 구간에만 놓고
+         * 그 밖에는 null 이다. 구간과 함께 사라지므로 스레드 변수를 새로 두지 않는다. 여럿이 함께 쓰는
+         * {@link #SKIPPED} 에는 절대 쓰지 않는다.
+         */
+        public Map<String, Object> entryAttributes;
 
         Frame(String traceId, String spanId, String parentSpanId,
               String operationName, String spanKind, long startMillis) {

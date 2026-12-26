@@ -23,12 +23,19 @@ import io.apilens.common.Span;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.lang.reflect.Method;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * [Phase R20] R20/AC-01-8 — advice 4개 조기 단락(W-11 확정: diff 발생 채택 — "직렬화 후 폐기" 제거)
@@ -56,6 +63,7 @@ class AdviceEarlyExitTest {
     void teardown() {
         TraceContext.clear();
         AdviceSupport.markDbSpanExited(true);
+        RequestContextHolder.resetRequestAttributes();
         InstrumentationInstaller.QUEUE = null;
     }
 
@@ -110,9 +118,59 @@ class AdviceEarlyExitTest {
         assertEquals(1, drainCount(), "정상 경로 회귀 0 — 조기 단락은 SKIPPED/null 에만 작동");
     }
 
+    // ─── [Phase R36] R36/AC-R36-01-9 원문: "주소 읽기나 나올 때의 속성 조립이 실패해도 호스트 응답은 같고, 그 스레드의
+    //     다음 요청은 자기 뿌리로 기록된다" — 직조 전 직접 부름이라 도우미가 던지면 시험이 그대로 받는다. ───
+
+    /** ㉠ 들어갈 때 주소 읽기가 던짐 → 주소 없이 기록되고, 뒤 두 요청이 각각 뿌리. */
+    @Test
+    void recordsWithoutAddressWhenRequestReadFails() {
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("GET", "/orders/41") {
+            @Override
+            public String getRequestURI() {
+                throw new IllegalStateException("host wrapper");
+            }
+        }));
+        TraceContext.Frame frame = ControllerAdvice.enter("com.acme.Api", "get", this);
+        assertNotNull(frame, "읽기가 실패해도 올린 구간은 돌려준다");
+        assertNull(frame.entryAttributes);
+        ControllerAdvice.exit(frame, new Object[0], null, null, "com.acme.Api", "get");
+        assertNextTwoRequestsAreRoots();
+    }
+
+    /** ㉡ 나올 때 속성 조립이 던짐 → 그래도 구간을 정확히 한 번 꺼내고, 뒤 두 요청이 각각 뿌리. */
+    @Test
+    void popsExactlyOnceWhenAttributeAssemblyFails() {
+        TraceContext.Frame frame = ControllerAdvice.enter("com.acme.Api", "get", this);
+        frame.entryAttributes = new AbstractMap<>() {
+            @Override
+            public Set<Entry<String, Object>> entrySet() {
+                throw new IllegalStateException("assembly");
+            }
+        };
+        ControllerAdvice.exit(frame, new Object[0], null, null, "com.acme.Api", "get");
+        assertNextTwoRequestsAreRoots();
+    }
+
+    /** 앞 요청의 구간 1 + 뒤 두 요청 — 매번 깊이 0 으로 돌아오고 셋 다 부모가 없다. */
+    private void assertNextTwoRequestsAreRoots() {
+        assertEquals(0, TraceContext.depth(), "실패한 요청의 구간이 스택에 남음");
+        for (int i = 0; i < 2; i++) {
+            TraceContext.Frame next = ControllerAdvice.enter("com.acme.Api", "next", this);
+            ControllerAdvice.exit(next, new Object[0], null, null, "com.acme.Api", "next");
+            assertEquals(0, TraceContext.depth());
+        }
+        List<Span> spans = drain();
+        assertEquals(3, spans.size());
+        spans.forEach(span -> assertNull(span.parentSpanId(), span.operationName()));
+    }
+
     private int drainCount() {
+        return drain().size();
+    }
+
+    private List<Span> drain() {
         List<Span> out = new ArrayList<>();
         queue.drainTo(out);
-        return out.size();
+        return out;
     }
 }

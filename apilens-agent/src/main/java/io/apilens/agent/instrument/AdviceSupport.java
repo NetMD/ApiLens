@@ -253,6 +253,86 @@ public final class AdviceSupport {
         }
     }
 
+    /**
+     * {@code @OnMethodEnter} helper for the SERVER span. Pushes the frame first; only when it is
+     * the root of the trace, reads the current request's method, path and route pattern once and
+     * keeps them on the frame. A failed read costs the address, never the span.
+     */
+    public static TraceContext.Frame enterServer(String typeName, String methodName, Object self) {
+        // [Phase R36] R36/AC-R36-01-9 — frame 을 try 밖에 둔다. 구간을 올린 뒤 무엇이 터져도 그 구간을 돌려줘야
+        //   나오는 길이 꺼낸다(enterClientSpan 과 같은 꼴). CLAUDE.md '아키텍처 핵심 원칙'(호스트 앱에 영향 0) 인용.
+        TraceContext.Frame frame = null;
+        try {
+            if (InstrumentationInstaller.DEBUG) {
+                System.err.println("[ApiLens][RAW] ControllerAdvice.enter " + typeName + "#" + methodName);
+            }
+            frame = enter(typeName + "#" + methodName, "SERVER");
+            // [Phase R36] R36/AC-R36-01-4 — 뿌리 구간에만. 안쪽에서 불린 컨트롤러 메서드는 같은 요청의 주소를 되풀이하지 않는다.
+            if (frame != null && frame != TraceContext.Frame.SKIPPED && frame.parentSpanId == null && self != null) {
+                frame.entryAttributes = ServletRequestSupport.readEntry(self.getClass(), methodName);
+            }
+        } catch (Throwable t) {
+            // 주소 없이 기록한다
+        }
+        return frame;
+    }
+
+    /**
+     * {@code @OnMethodExit} helper for the SERVER span: assembles attributes and bodies, then
+     * pops the frame exactly once through {@link #exit}.
+     */
+    public static void exitServer(TraceContext.Frame frame, Object[] args, Object returnValue,
+                                  Throwable thrown, String typeName, String methodName) {
+        // [Phase R20] R20/AC-01-8 — 조기 단락(W-11 확정: JdbcAdvice 전례 복제, 4 advice 동일 형태).
+        // 억제(SKIPPED)·enter 실패(null) 시 직렬화/마스킹/payload 생성 없이 즉시 반환 —
+        // exit 가 null/SKIPPED 를 no-op 처리하므로 관측 결과 동일, 직렬화 낭비만 제거(동작 동등).
+        if (frame == null || frame == TraceContext.Frame.SKIPPED) {
+            exit(frame, thrown, null, null);
+            return;
+        }
+        Map<String, Object> attributes = new HashMap<>();
+        List<Payload> payloads = null;
+        try {
+            if (InstrumentationInstaller.DEBUG) {
+                System.err.println("[ApiLens][RAW] ControllerAdvice.exit " + typeName + "#" + methodName
+                        + " frame=ok"
+                        + " argsLen=" + (args == null ? "null" : args.length)
+                        + " ret=" + (returnValue == null ? "null" : returnValue.getClass().getSimpleName()));
+            }
+            attributes.put("code.namespace", typeName);
+            attributes.put("code.function", methodName);
+            // [Phase R36] R36/AC-R36-01-1 — 본문 만들기보다 앞. 본문이 실패해도 주소는 남는다.
+            if (frame.entryAttributes != null) {
+                attributes.putAll(frame.entryAttributes);
+            }
+            // Reflectively probe args for HttpServletResponse — best effort
+            // [Phase R36] R36/AC-R36-01-6 — 요청 인자에서 주소를 읽던 갈래는 지웠다(전체 URL 꼴이 섞이지 않게).
+            //   상태 코드 갈래는 오류 판정이라 그대로 둔다(R36/AC-R36-01-7).
+            if (args != null) {
+                for (Object a : args) {
+                    if (a == null) continue;
+                    String cn = a.getClass().getName();
+                    try {
+                        if (cn.contains("HttpServletResponse")) {
+                            Object status = a.getClass().getMethod("getStatus").invoke(a);
+                            if (status != null) attributes.put("http.status_code", status);
+                        }
+                    } catch (Throwable ignore) {
+                        // best-effort — never let reflection fail the request
+                    }
+                }
+            }
+            String inBody = serializeArgs(args);
+            String outBody = thrown == null ? serializeReturn(returnValue) : null;
+            payloads = payloadsOf(inBody, outBody);
+        } catch (Throwable t) {
+            // 모은 데까지만 남긴다
+        }
+        // [Phase R36] R36/AC-R36-01-9 — 구간을 꺼내는 부름은 여기 한 번 · try 밖이다. 조립이 던진 예외가 advice 의
+        //   suppress 에 먹히면 구간이 스택에 남고, 그 스레드의 다음 요청들이 남의 자식으로 붙는다.
+        exit(frame, thrown, attributes, payloads);
+    }
+
     /** Test-only reset of the CLIENT re-entrancy guard on the current thread. */
     static void clearClientGuard() {
         IN_CLIENT_SPAN.remove();

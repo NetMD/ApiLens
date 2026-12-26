@@ -150,18 +150,12 @@ public final class InstrumentationInstaller {
                 builder = builder.with(new TransformDebugListener());
             }
 
-            builder = builder
-                    // [Phase R18] AC-01-1/AC-01-2 — 운영자 opt-in 계측 exclude 필터 합성. 사용자 명시
-                    //   비협상 결정(NFR-05: default 빈 목록 → userExcludedTypes(List.of())=none() →
-                    //   ignoredTypes().or(none())=ignoredTypes() byte-identical). weaving 시점 결정,
-                    //   런타임 비용 0 — static 필드 불요(advice 런타임 미참조). CLAUDE.md 'Agent 는 가볍게' 인용.
-                    .ignore(ignoreMatcher(config.excludePackages()))
-                    // 1) Controllers — root SERVER span
-                    .type(SpringMatchers.annotatedWithController())
-                    .transform((b, t, cl, m, pd) -> b.visit(
-                            Advice.to(ControllerAdvice.class).on(ElementMatchers.isMethod()
-                                    .and(ElementMatchers.isPublic())
-                                    .and(ElementMatchers.not(ElementMatchers.isStatic())))))
+            // [Phase R18] AC-01-1/AC-01-2 — 운영자 opt-in 계측 exclude 필터 합성. 사용자 명시
+            //   비협상 결정(NFR-05: default 빈 목록 → userExcludedTypes(List.of())=none() →
+            //   ignoredTypes().or(none())=ignoredTypes() byte-identical). weaving 시점 결정,
+            //   런타임 비용 0 — static 필드 불요(advice 런타임 미참조). CLAUDE.md 'Agent 는 가볍게' 인용.
+            // 1) Controllers — root SERVER span
+            builder = withControllers(builder.ignore(ignoreMatcher(config.excludePackages())))
                     // 2) Services — INTERNAL spans
                     .type(SpringMatchers.annotatedWithService())
                     .transform((b, t, cl, m, pd) -> b.visit(
@@ -228,7 +222,7 @@ public final class InstrumentationInstaller {
         }
     }
 
-    // ─── [Phase R31] 설계 DD-R31-18 — install() 이 쓰는 조각 셋. 직조 시험이 production 과 같은
+    // ─── [Phase R31] 설계 DD-R31-18 — install() 이 쓰는 조각들([Phase R36] withControllers 를 더함). 직조 시험이 production 과 같은
     //     전략 · 무시 매처 · advice · 메서드 매처를 그대로 조립해 증명하게 한다(조립 순서는 install() 몫). ───
 
     /** The three strategies every ApiLens builder uses (retransformation, no-op init, redefine). */
@@ -242,6 +236,16 @@ public final class InstrumentationInstaller {
     /** Built-in ignore list plus the operator's {@code exclude-packages} prefixes. */
     static ElementMatcher.Junction<TypeDescription> ignoreMatcher(List<String> excludePackages) {
         return SpringMatchers.ignoredTypes().or(SpringMatchers.userExcludedTypes(excludePackages));
+    }
+
+    /** Adds the controller (root SERVER span) transformation to {@code builder}. */
+    static AgentBuilder.Identified.Extendable withControllers(AgentBuilder builder) {
+        return builder
+                .type(SpringMatchers.annotatedWithController())
+                .transform((b, t, cl, m, pd) -> b.visit(
+                        Advice.to(ControllerAdvice.class).on(ElementMatchers.isMethod()
+                                .and(ElementMatchers.isPublic())
+                                .and(ElementMatchers.not(ElementMatchers.isStatic())))));
     }
 
     /** Adds the outbound HTTP (CLIENT) transformation to {@code builder}. */
