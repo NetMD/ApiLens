@@ -133,7 +133,7 @@ class OpenApiDocsIntegrationTest {
         //   본 뒤 버전 줄을 올렸다.
         // [Phase R34] R34/AC-R34-05-1 — 한 단계 minor 올림 동반 정정(화면 개편 · 응답 칸 하나 더함). 이 단언만 먼저 올려
         //   빨개지는 것을 본 뒤 버전 줄을 올렸다.
-        assertEquals("0.12.0", info.get("version").asText(), "info.version must track the Gradle build version");
+        assertEquals("0.13.0", info.get("version").asText(), "info.version must track the Gradle build version");
         assertEquals("ApiLens API", info.get("title").asText());
     }
 

@@ -32,4 +32,5 @@
 //   사용자 명시 비협상 결정(UD-R31-4 「v0.11.0」). CLAUDE.md ':28' 「9. **버전」 — 제품 버전 원본은 build.gradle.kts, 이 파일은 표시 라벨.
 //   version.test.ts 의 정확 값 단언도 같은 커밋 덩이(CK-R31-6)에서 함께 올린다.
 // [R34] AC-R34-05-1 · DD-R34-24 · UQ-R34-2: v0.11 → v0.12 — v0.12.0 릴리스 UI 표시 라벨 (package.json 0.12.0 동기 · lock 은 npm version 으로 버전 줄만).
-export const APP_VERSION = 'v0.12';
+// [R36] AC-R36-09-1 · UD-R36-5: v0.12 → v0.13 — v0.13.0 릴리스 UI 표시 라벨 (package.json 0.13.0 동기 · lock 은 버전 줄 둘만).
+export const APP_VERSION = 'v0.13';
