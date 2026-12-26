@@ -224,7 +224,7 @@ class AdviceSupportSerializeReturnSafetyTest {
             REQUEST, "jakarta.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpSession",
             "org.springframework.web.context.request.NativeWebRequest",
             "org.springframework.core.io.WritableResource", "org.springframework.web.multipart.MultipartFile",
-            "jakarta.servlet.http.Part", "jakarta.activation.DataSource");
+            "jakarta.servlet.http.Part", "jakarta.activation.DataSource", "javax.sql.DataSource");
 
     @Test
     void keepsHostObjectsUnreadWhereverTheySit() throws Exception {

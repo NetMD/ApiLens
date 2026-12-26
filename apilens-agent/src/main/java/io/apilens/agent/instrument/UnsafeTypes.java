@@ -29,8 +29,8 @@ import java.util.Set;
 
 /**
  * Host types that must never be read while a body is being built, however deep they sit in an
- * argument or return value: reading them can truncate a file, drain a stream or an upload, or
- * create a session. They are written as {@code "[skipped:type]"} instead.
+ * argument or return value: reading them can truncate a file, drain a stream or an upload, leak
+ * a pooled connection, or create a session. They are written as {@code "[skipped:type]"} instead.
  *
  * <p>Types are recognised by the names of their ancestors, never by loading the type: in an
  * executable jar the agent's class loader cannot see the host's Spring or servlet classes.
@@ -50,7 +50,8 @@ final class UnsafeTypes {
             "org.springframework.web.context.request.RequestAttributes");
 
     /**
-     * 파일 · 업로드 · 스트림(getter 가 파일을 비우거나 연다)과, 읽으면 소모되는 반복자({@code Iterator} 와 그 하위).
+     * 파일 · 업로드 · 스트림 · 커넥션 풀(getter 가 파일을 비우거나 자원을 연다)과, 읽으면 소모되는 반복자
+     * ({@code Iterator} 와 그 하위).
      * {@code Iterable} · {@code Collection} 은 넣지 않는다 — 목록 · 집합은 본문이다.
      */
     private static final Set<String> HOST_IO = Set.of(
@@ -62,6 +63,8 @@ final class UnsafeTypes {
             // 메일 · SOAP 첨부 — getOutputStream() 이 파일을 새로 여는 꼴이 Spring 의 Resource 와 같다.
             "jakarta.activation.DataSource", "jakarta.activation.DataHandler",
             "javax.activation.DataSource", "javax.activation.DataHandler",
+            // 커넥션 풀 — getConnection() 으로 연 연결을 아무도 돌려주지 않아 몇 번이면 호스트가 연결을 못 받는다.
+            "javax.sql.DataSource",
             "java.util.Iterator");
 
     /** 클래스마다 한 번만 판정한다. 클래스가 내려가면 함께 사라진다. */
