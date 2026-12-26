@@ -13,7 +13,7 @@ import { searchAcrossRoutes } from '../lib/routeSearch';
 import { statusColorKey } from '../lib/colors';
 import { STATUS_CHIP_CLASS, STATUS_CHIP_LABEL } from '../lib/statusChip';
 import { formatHms } from '../lib/time';
-import { shortenOperation } from '../lib/format';
+import { rowLabel, useDisplayMode } from '../lib/displayMode';
 import { ErrorState } from './ErrorState';
 
 interface Props {
@@ -36,6 +36,7 @@ function CenterText({ children }: { children: ReactNode }): ReactNode {
 export function BrokenRequestsCard({ kind, rows, error, onRetry, slotRef, onFocusInside }: Props): ReactNode {
   const [searchParams] = useSearchParams();
   const search = searchAcrossRoutes(searchParams);
+  const [displayMode] = useDisplayMode();
   const shown = rows.slice(0, BROKEN_ROWS_MAX);
   const hasRows = kind === 'rows' && shown.length > 0;
 
@@ -68,6 +69,7 @@ export function BrokenRequestsCard({ kind, rows, error, onRetry, slotRef, onFocu
           <ul className="divide-y divide-stone-200">
             {shown.map((t) => {
               const key = statusColorKey(t);
+              const label = rowLabel(t, displayMode, 'row');
               return (
                 <li key={t.traceId}>
                   <Link
@@ -83,8 +85,8 @@ export function BrokenRequestsCard({ kind, rows, error, onRetry, slotRef, onFocu
                       <span>{formatHms(t.startTime)}</span>
                       <span>{t.durationMs}ms</span>
                     </span>
-                    <span className="block truncate font-mono text-sm font-semibold text-stone-900" title={t.rootOperation}>
-                      {shortenOperation(t.rootOperation)}
+                    <span className="block truncate font-mono text-sm font-semibold text-stone-900" title={label.title}>
+                      {label.text}
                     </span>
                   </Link>
                 </li>

@@ -33,6 +33,7 @@ vi.mock('../hooks/useScrollClock', () => ({
 
 import { CHART_MARGIN_RIGHT_PX, LatencyScatter } from '../components/LatencyScatter';
 import type { BucketCounts } from '../lib/chartSample';
+import { setDisplayMode } from '../lib/displayMode';
 
 const SEC = 1_730_000_000_000;
 
@@ -75,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setDisplayMode('address');
   vi.restoreAllMocks();
 });
 
@@ -188,6 +190,16 @@ describe('LatencyScatter — 렌더(고정 크기 틀)', () => {
     expect(box.style.bottom).toBe('162px');
     expect(box.style.top).toBe('');
     expect(box.style.maxHeight).toBe('');
+  });
+
+  // AC-R36-03-2 · 4 — 주소가 있는 점은 주소, 「이름」을 고르면 패키지까지 붙은 이름 원문(줄이지 않음).
+  it('showsTheAddressInTheTooltipAndTheFullNameInNameMode', () => {
+    const op = 'com.acme.OrderController#get';
+    const root = renderChart([{ ...pt('a', SEC - 30_000, 12), rootOperation: op, rootAddress: 'GET /orders/{id}' }]);
+    pointAt(symbols(root)[0]!.querySelector('path')!, 300, 200);
+    expect(within(tooltipBoxes()[0]!).getByText('GET /orders/{id}')).not.toHaveAttribute('title');
+    act(() => setDisplayMode('name'));
+    expect(within(tooltipBoxes()[0]!).getByText(op)).toBeInTheDocument();
   });
 
   // TA-R29-23 · AC-R29-27 — 셋째 줄은 안쪽 칸 점만 「이 칸 전체 N건 · 오류 M건」 · 칸 표에 없는 점은 줄 없음(0 으로 안 씀).

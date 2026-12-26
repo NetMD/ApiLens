@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { Dashboard } from '../pages/Dashboard';
+import { setDisplayMode } from '../lib/displayMode';
 import type { TracePoint, TraceSummary } from '../types/api';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -28,10 +29,12 @@ interface Api {
   release: (rows: number) => void;
 }
 
+/** 홀수 행만 주소가 있다 — 짝수 행은 칸이 아예 없는 옛 수집기 꼴. */
 function row(i: number): TraceSummary {
   return {
     traceId: `t${i}`,
-    rootOperation: `GET /orders/${i}`,
+    rootOperation: `com.acme.OrderController#get${i}`,
+    ...(i % 2 === 1 ? { rootAddress: `GET /orders/{id}/${i}`, rootKind: 'SERVER' } : {}),
     serviceName: 'svc',
     startTime: Date.now() - 30_000,
     durationMs: 10 + i,
@@ -115,6 +118,7 @@ describe('Dashboard — 끊긴 요청 칸 · 요약 세 칸', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
   });
   afterEach(() => {
+    setDisplayMode('address');
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -173,6 +177,20 @@ describe('Dashboard — 끊긴 요청 칸 · 요약 세 칸', () => {
     });
     await waitFor(() => expect(within(slot()).getAllByRole('listitem')).toHaveLength(3));
     expect(screen.getByText('지금 3건이 끊겼어요')).toBeInTheDocument();
+  });
+
+  // AC-R36-03-2 · 3 · 4 · 5 — 주소 있는 행만 표시 방식을 따르고, 주소 없는 행의 글자 · 올림 글은 그대로다.
+  it('showsTheAddressInTheSlotRowsAndFollowsTheDisplayMode — 주소 없는 행은 두 방식에서 같은 이름', async () => {
+    const api = mockApi();
+    api.points = { totalCount: 2, errorCount: 2, points: [] };
+    renderDashboard();
+    await waitFor(() => expect(within(slot()).getAllByRole('listitem')).toHaveLength(2));
+    const labels = (): Array<[string | null, string | null]> =>
+      [...slot().querySelectorAll('[title]')].map((e) => [e.textContent, e.getAttribute('title')]);
+    const plain = ['OrderController#get0', 'com.acme.OrderController#get0'];
+    expect(labels()).toEqual([plain, ['GET /orders/{id}/1', 'GET /orders/{id}/1\ncom.acme.OrderController#get1']]);
+    act(() => setDisplayMode('name'));
+    expect(labels()).toEqual([plain, ['OrderController#get1', 'com.acme.OrderController#get1\nGET /orders/{id}/1']]);
   });
 
   // QR-R34-3-2 · AC-R34-02-14 — 오류 0 이던 창에 첫 오류 → 최대 「대표 점 주기 + 두 응답 시간」 안에 칸에 보인다

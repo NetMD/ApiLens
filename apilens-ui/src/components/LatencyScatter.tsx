@@ -27,6 +27,7 @@ import type { TracePoint } from '../types/api';
 import { CHART_HEX, STATUS_HEX, statusColorKey } from '../lib/colors';
 import { lookupBucket } from '../lib/chartSample';
 import type { BucketCounts } from '../lib/chartSample';
+import { rowLabel, useDisplayMode } from '../lib/displayMode';
 import {
   PAGE_SLIDE_MS,
   SCROLL_LAG_MS,
@@ -118,7 +119,7 @@ function clampForLog(ms: number): number {
 
 /**
  * [R29/AC-R29-26 · CX-1(말풍선 머묾)] 말풍선 세 줄 — 1 · 2줄 = 훅 `pointed.traceId` → `shownPoints` 에서 같은 `traceId` 의 점 →
- * `CustomTooltip` 의 `point.trace`(`rootOperation` · `startTime` · `durationMs` · `status`). recharts 의 기억값(`activePayload`)은 읽지 않는다.
+ * `CustomTooltip` 의 `point.trace`(주소 또는 이름 = `rowLabel` [R36/AC-R36-03-2] · `startTime` · `durationMs` · `status`). recharts 의 기억값(`activePayload`)은 읽지 않는다.
  * 3줄 = `Dashboard.tsx` `buildBucketCounts(그리는 응답)` → `<LatencyScatter bucketCounts>` → `CustomTooltip bucketCounts` →
  * `lookupBucket(bucketCounts, point.trace.startTime)` — 칸 표에 없으면 줄 생략(0 으로 안 씀).
  */
@@ -130,12 +131,13 @@ function CustomTooltip({
   bucketCounts?: BucketCounts | null;
 }): ReactNode {
   const t = point.trace;
+  const [displayMode] = useDisplayMode();
   // [R28/UXD-23 · UC-R28-14] 그 점이 대표하는 칸의 건수 — 칸 표에 없으면(가장자리 칸 · 넘김 중 옛 점) 줄을 생략한다(0 으로 안 씀).
   const bucket = lookupBucket(bucketCounts, t.startTime);
   return (
     <div className="rounded border border-stone-200 bg-white p-2 text-xs text-stone-900 shadow">
-      {/* [R29/AC-R29-56 · CX-1 ⓐ] 이름은 세 줄까지만 보임(CSS 줄 수 제한 · 높이를 재지 않음) — 전체 이름은 목록 줄 · 상세에 남는다. */}
-      <div className="font-medium line-clamp-3">{t.rootOperation}</div>
+      {/* [R29/AC-R29-56 · CX-1 ⓐ] 주소 · 이름은 세 줄까지만 보임(CSS 줄 수 제한 · 높이를 재지 않음) — 전체 글자는 목록 줄 · 상세에 남는다. */}
+      <div className="font-medium line-clamp-3">{rowLabel(t, displayMode, 'tooltip').text}</div>
       <div className="text-stone-500">
         {formatHms(t.startTime)} · {t.durationMs}ms · {t.status}
       </div>

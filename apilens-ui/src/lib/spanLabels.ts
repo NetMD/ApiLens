@@ -1,7 +1,7 @@
 // [Phase AB / R31] AC-R31-25/32/37/41 · DD-R31-20 — span 속성 키 글자와 노드 · 카드 · 머리글 글자 도우미의 단일 거주지.
 //
 // 외부 호출 구간(CLIENT span · v0.11.0)을 화면 세 자리가 같은 키로 읽게 하려고 이 파일 한 곳에 모은다.
-//   - 그래프 노드 아래 줄(SpanNode) · 오른쪽 상세 카드 HTTP 묶음(SelectedSpanCard) · 상세 머리글(TraceDetail)
+//   - 그래프 노드 아래 줄(SpanNode) · 오른쪽 상세 카드 HTTP 묶음(SelectedSpanCard) · 상세 머리글(lib/displayMode 의 detailHeadLabel)
 //   - 상대 주소 · 상대 포트 키 글자는 이 파일에만 적는다(다른 화면 파일은 import 만 · 회귀 가드 G-R31-12 · 13).
 //   - 순수 함수만 둔다 — DOM · React 의존 0(시험 = src/test/spanLabels.test.ts).
 //
@@ -10,7 +10,6 @@
 //   - 노드 위 라벨(CLIENT 만) = 두 줄 × 줄마다 28 글자(첫 28자 안 마지막 빈칸에서 가르고 둘째 줄이 넘치면 27 + 「…」).
 //   - 상한은 **글자 수**다. 근거 px(노드 틀 180 px · 고정폭 글자 9 → 약 5.4 px · 10 → 약 6.0 px)는 이 주석에만 두고
 //     px 와 한 식에 섞지 않는다. 실제 폭은 실브라우저 스모크(AC-R31-28 · 30 · 31)가 잰다.
-import type { SpanDetail } from '../types/api';
 
 /** HTTP 메서드 · URL · 경로 템플릿 · 상태 코드 키 — SERVER · CLIENT 가 같은 이름을 쓴다(DD-R31-09). */
 export const HTTP_METHOD_KEY = 'http.method';
@@ -102,37 +101,4 @@ export function fitTwoLines(text: string, max: number): [string, string | null] 
   const [first, rest] =
     space > 0 ? [text.slice(0, space), text.slice(space + 1)] : [text.slice(0, max), text.slice(max)];
   return [first, rest === '' ? null : truncateEnd(rest, max)];
-}
-
-/**
- * [R31/AC-R31-37 · 68 · DD-R31-22] 상세 머리글 메인 라벨 — `TraceDetail.tsx` 에서 옮겨 왔다(글자 규칙 한 곳).
- *
- * - CLIENT 뿌리: clientCallText(메서드 · 호스트:포트 · 경로) · 못 만들면 rootOperation.
- *   (옛 갈래는 `new URL(url).pathname` 만 남겨 호스트가 떨어졌다 — 백로그 AR-R29-21 · BL-R31-11)
- * - 그 밖 종류: **옮기기 전 글자 그대로**(AC-R31-68) — `http.method` + `http.route`/`http.url`(full URL 이면 pathname) ·
- *   없으면 rootOperation.
- */
-export function rootHttpDescription(
-  spans: ReadonlyArray<SpanDetail>,
-  rootOperation: string,
-): string {
-  const root = spans.find((s) => s.parentSpanId === null) ?? spans[0];
-  if (!root) return rootOperation;
-  if (root.spanKind === 'CLIENT') {
-    return clientCallText(root.attributes) ?? rootOperation;
-  }
-  const method = root.attributes[HTTP_METHOD_KEY];
-  const route = root.attributes[HTTP_ROUTE_KEY];
-  const url = root.attributes[HTTP_URL_KEY];
-  const path = typeof route === 'string' ? route : typeof url === 'string' ? url : null;
-  if (typeof method === 'string' && path !== null) {
-    let cleanPath = path;
-    try {
-      cleanPath = new URL(path).pathname;
-    } catch {
-      // path가 이미 pathname 형태인 경우 그대로
-    }
-    return `${method} ${cleanPath}`;
-  }
-  return rootOperation;
 }

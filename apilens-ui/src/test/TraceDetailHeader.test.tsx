@@ -4,10 +4,11 @@
 //   - fetchTraceDetail 은 가짜로 바꾼다(망 0) · 그래프는 이 시험 축이 아니라 가짜 컴포넌트로 바꾼다(React Flow 렌더 비용 · 경고 회피).
 // ★TC-R31-84 는 클래스 **전제**만 본다 — 실제 폭 · 높이(창 1280 · 1024 px · h-14 = 56 px)는 실브라우저 스모크(AC-R31-39 · 40) 몫.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import type { SpanDetail, TraceDetailResponse } from '../types/api';
+import { setDisplayMode } from '../lib/displayMode';
 import { SERVER_ADDRESS_KEY, SERVER_PORT_KEY } from '../lib/spanLabels';
 // vi.mock 두 개는 vitest 가 이 import 보다 먼저 끌어올려 등록한다.
 import { TraceDetail } from '../pages/TraceDetail';
@@ -50,7 +51,7 @@ function span(
   };
 }
 
-function response(rootOperation: string, spans: SpanDetail[]): TraceDetailResponse {
+function response(rootOperation: string, spans: SpanDetail[], rootAddress?: string): TraceDetailResponse {
   return {
     trace: {
       traceId: TRACE_ID,
@@ -61,6 +62,7 @@ function response(rootOperation: string, spans: SpanDetail[]): TraceDetailRespon
       status: 'OK',
       spanCount: spans.length,
       hasError: false,
+      ...(rootAddress !== undefined ? { rootAddress, rootKind: 'SERVER' } : {}),
     },
     spans,
   };
@@ -97,6 +99,7 @@ function clientOnly(): TraceDetailResponse {
 
 describe('TraceDetail 머리글 — 외부 호출 · 한 줄 줄임 · 마우스 올림 글 [R31]', () => {
   afterEach(() => {
+    setDisplayMode('address');
     fetchTraceDetailMock.mockReset();
   });
 
@@ -109,17 +112,20 @@ describe('TraceDetail 머리글 — 외부 호출 · 한 줄 줄임 · 마우스
     expect(screen.queryByText('POST /v1/chat/completions')).toBeNull();
   });
 
-  it('TC-R31-83 SERVER 흐름에서도 머리글 title = trace.rootOperation 원문 (AC-R31-38)', async () => {
+  // [R36/AC-R36-03-2 · 14 · 03-5] 머리의 주소 = 응답 요약의 rootAddress(뿌리 구간 속성으로 만들지 않는다) · 올림 글 두 줄.
+  it('TC-R31-83 주소가 있는 SERVER 흐름의 머리글은 고른 표시 방식을 따른다 — 주소 → 줄인 이름', async () => {
     const root = 'com.example.OrderController#create';
     fetchTraceDetailMock.mockResolvedValue(
       response(root, [
         span('s1', null, 'SERVER', root, { 'http.method': 'POST', 'http.route': '/api/orders' }),
-      ]),
+      ], 'POST /shop/api/orders'),
     );
     renderDetail();
-    // 보이는 글자는 옛 출력 그대로(AC-R31-68) · 마우스 올림 글만 새로 생긴다.
-    const name = await screen.findByText('POST /api/orders');
-    expect(name.getAttribute('title')).toBe(root);
+    const name = await screen.findByText('POST /shop/api/orders');
+    expect(name.getAttribute('title')).toBe(`POST /shop/api/orders\n${root}`);
+    act(() => setDisplayMode('name'));
+    expect(name.textContent).toBe('OrderController#create');
+    expect(name.getAttribute('title')).toBe(`${root}\nPOST /shop/api/orders`);
   });
 
   it('TC-R31-84 머리글 이름 칸 min-w-0 · truncate · 양옆 칸 shrink-0 (AC-R31-39 · 40 전제 — 폭은 실브라우저)', async () => {

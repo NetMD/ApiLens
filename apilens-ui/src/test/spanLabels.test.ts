@@ -8,7 +8,6 @@
 // ★UC-R31-3 판정 하한(28 · 8)은 설계 상수를 import 하지 않고 이 파일 안 글자로 둔다(DV-U-R31-8) —
 //   설계가 상수를 바꿔도 기획 하한은 따로 재야 하기 때문이다.
 import { describe, expect, it } from 'vitest';
-import type { SpanDetail } from '../types/api';
 import { shortenOperation } from '../lib/format';
 import {
   CLIENT_LABEL_LINE_MAX_CHARS,
@@ -19,7 +18,6 @@ import {
   clientCallText,
   fitTwoLines,
   formatHostPort,
-  rootHttpDescription,
   truncateEnd,
 } from '../lib/spanLabels';
 
@@ -35,26 +33,6 @@ function clientAttrs(method: string, host: string, port: unknown, url: string): 
     [SERVER_ADDRESS_KEY]: host,
     [SERVER_PORT_KEY]: port,
     'http.status_code': 200,
-  };
-}
-
-function span(
-  spanId: string,
-  parentSpanId: string | null,
-  spanKind: SpanDetail['spanKind'],
-  operationName: string,
-  attributes: Record<string, unknown>,
-): SpanDetail {
-  return {
-    spanId,
-    parentSpanId,
-    serviceName: 'my-api',
-    operationName,
-    spanKind,
-    startTime: 0,
-    endTime: 120,
-    status: 'OK',
-    attributes,
   };
 }
 
@@ -188,35 +166,6 @@ describe('spanLabels — 외부 호출 글자 규칙 [R31]', () => {
     expect(shortenOperation(dns)).toBe(dns);
     expect(shortenOperation(ip)).not.toContain('39:1234#');
     expect(shortenOperation(dns)).not.toContain('com:8443#');
-  });
-
-  it('TC-R31-70 rootHttpDescription — SERVER 뿌리(http.route 있음)는 옮기기 전 출력 「POST /api/orders」 그대로 (AC-R31-68)', () => {
-    const spans = [
-      span('s1', null, 'SERVER', 'com.example.OrderController#create', {
-        'http.method': 'POST',
-        'http.route': '/api/orders',
-        'http.url': 'http://localhost:8080/api/orders?x=1',
-      }),
-      span('c1', 's1', 'CLIENT', 'HTTP POST 192.0.2.39:1234/v1/chat/completions', clientAttrs('POST', '192.0.2.39', 1234, 'http://192.0.2.39:1234/v1/chat/completions')),
-    ];
-    expect(rootHttpDescription(spans, 'com.example.OrderController#create')).toBe('POST /api/orders');
-    // http.route 없이 full URL 만 있으면 pathname — 옮기기 전 갈래 그대로.
-    const urlOnly = [span('s2', null, 'SERVER', 'X#y', { 'http.method': 'GET', 'http.url': 'http://localhost:8080/a/b' })];
-    expect(rootHttpDescription(urlOnly, 'X#y')).toBe('GET /a/b');
-  });
-
-  it('TC-R31-71 rootHttpDescription — CLIENT 뿌리는 호스트까지 · 포트 키 없음 갈래 · 속성 없으면 rootOperation (AC-R31-37)', () => {
-    const op = 'HTTP POST 192.0.2.39:1234/v1/chat/completions';
-    const withPort = [span('c1', null, 'CLIENT', op, clientAttrs('POST', '192.0.2.39', 1234, 'http://192.0.2.39:1234/v1/chat/completions'))];
-    expect(rootHttpDescription(withPort, op)).toBe('POST 192.0.2.39:1234/v1/chat/completions');
-
-    const noPort = [span('c2', null, 'CLIENT', 'HTTP GET h/a', { 'http.method': 'GET', 'http.url': 'ws://h/a', [SERVER_ADDRESS_KEY]: 'h' })];
-    const noPortText = rootHttpDescription(noPort, 'HTTP GET h/a');
-    expect(noPortText).toBe('GET h/a');
-    expect(noPortText).not.toContain(':undefined');
-
-    const bare = [span('c3', null, 'CLIENT', op, {})];
-    expect(rootHttpDescription(bare, op)).toBe(op);
   });
 
   it('TC-R31-72 키 상수 — 상대 주소 · 상대 포트 글자와 HTTP_KEYS 차례 6 (AC-R31-32 · 41)', () => {

@@ -9,7 +9,7 @@ import { searchAcrossRoutes } from '../lib/routeSearch';
 import { statusColorKey } from '../lib/colors';
 import { STATUS_CHIP_CLASS, STATUS_CHIP_LABEL } from '../lib/statusChip';
 import { formatHms } from '../lib/time';
-import { shortenOperation } from '../lib/format';
+import { rowLabel, useDisplayMode } from '../lib/displayMode';
 
 interface Props {
   traces: ReadonlyArray<TraceSummary>;
@@ -23,6 +23,7 @@ export function TraceList({ traces }: Props): ReactNode {
   // 뒤로가기 시 history stack에 search가 살아 있어 자동 복원됨.
   const [searchParams] = useSearchParams();
   const search = searchAcrossRoutes(searchParams);
+  const [displayMode] = useDisplayMode();
 
   return (
     <div className="rounded-lg border border-stone-200 bg-white">
@@ -33,6 +34,7 @@ export function TraceList({ traces }: Props): ReactNode {
       <ul className="divide-y divide-stone-200">
         {recent.map((t) => {
           const key = statusColorKey(t);
+          const label = rowLabel(t, displayMode, 'row');
           return (
             <li key={t.traceId}>
               <Link
@@ -46,9 +48,9 @@ export function TraceList({ traces }: Props): ReactNode {
                 </span>
                 <span
                   className="flex-1 truncate text-sm text-stone-900"
-                  title={t.rootOperation}
+                  title={label.title}
                 >
-                  {shortenOperation(t.rootOperation)}
+                  {label.text}
                 </span>
                 <span className="w-16 text-right text-xs tabular-nums text-stone-500">
                   {t.durationMs}ms

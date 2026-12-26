@@ -21,8 +21,8 @@ import { searchAcrossRoutes } from '../lib/routeSearch';
 import type { SpanDetail } from '../types/api';
 import { ApiError } from '../api/client';
 import { TraceNotFoundError, fetchTraceDetail } from '../api/traces';
-import { formatDuration, shortenOperation } from '../lib/format';
-import { rootHttpDescription } from '../lib/spanLabels';
+import { formatDuration } from '../lib/format';
+import { detailHeadLabel, useDisplayMode } from '../lib/displayMode';
 import { SLOW_THRESHOLD_MS } from '../lib/colors';
 import { TraceGraph } from '../components/TraceGraph';
 import { Legend } from '../components/TraceGraph/Legend';
@@ -58,10 +58,9 @@ function computeChildSummary(
   return parts.length > 0 ? parts.join(', ') : undefined;
 }
 
-// Mockup 박제 (docs/mockups/apilens_trace_detail_node_graph.html line 6~8):
-//   "POST /api/orders" 같은 HTTP method + path 형태로 헤더 메인 라벨 구성.
-// [Phase AB / R31] AC-R31-37/68 · DD-R31-20/22 — 그 라벨 함수 rootHttpDescription 은 lib/spanLabels.ts 로 옮겼다
-//   (노드 · 카드 · 머리글이 같은 키 글자를 읽게 한 곳으로). CLIENT 뿌리 갈래만 더했고 다른 종류의 글자는 옮기기 전과 같다.
+// [Phase R36] AC-R36-03-2/AC-R36-03-14 — 머리 글자는 lib/displayMode.ts 의 `detailHeadLabel` 이 고른다: 주소가 있으면 고른
+//   표시 방식대로 주소 / 줄인 이름, 없으면 줄인 이름. 사용자 명시 결정(UQ-R36-5 「상세 머리도 선택을 따름」 · 비협상).
+//   CLAUDE.md 「UI 디자인 철학」 수평 시간 흐름 그대로(그래프 무접촉). 밖으로 나간 호출(CLIENT) 뿌리의 글자는 R31 그대로다.
 
 function TraceErrorState({ error }: { error: unknown }): ReactNode {
   // status code로만 분기 — BE 본문 노출 금지.
@@ -92,6 +91,7 @@ export function TraceDetail(): ReactNode {
   // dashboard 필터(service/live/range)를 보존해서 뒤로가기 시 자동 복원되게 함.
   // `<Link to="/">` 만 쓰면 search가 비워져 dashboard가 reset 상태로 mount된다.
   const [searchParams] = useSearchParams();
+  const [displayMode] = useDisplayMode();
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['trace', traceId],
@@ -118,6 +118,7 @@ export function TraceDetail(): ReactNode {
   const spans = data?.spans ?? [];
   const selectedSpan = spans.find((s) => s.spanId === selectedSpanId) ?? null;
   const isErr = trace?.status === 'ERROR' || trace?.hasError === true;
+  const head = trace ? detailHeadLabel(trace, spans, displayMode) : null;
 
   return (
     <div className="flex h-full flex-col bg-stone-50">
@@ -136,7 +137,8 @@ export function TraceDetail(): ReactNode {
           </Link>
           {/* 옛 시안에서 온 차례 · R34 에서도 그대로: ← back  trace <short-id>  <METHOD> <path>  ─── duration · status */}
           {/* [Phase AB / R31] AC-R31-37/38/39/40 · DD-R31-22 — 머리글 한 줄 끝 줄임(백로그 AR-R29-21 결함 ① ②).
-              이름 칸 = min-w-0 truncate(줄이면 「…」 · 한 줄 · h-14 그대로) + 마우스 올림 글 = trace.rootOperation 원문(모든 종류).
+              이름 칸 = min-w-0 truncate(줄이면 「…」 · 한 줄 · h-14 그대로) + 마우스 올림 글 = trace.rootOperation 원문.
+              [R36] 주소가 있으면 올림 글은 두 줄 — 보이는 쪽 전체 · 반대쪽(AC-R36-03-5).
               양옆 칸(trace 짧은 번호 · 오른쪽 걸린 시간 · 상태 · ERR) = shrink-0 — 긴 이름이 그 칸을 밀어내지 않게. */}
           {traceId && (
             <span className="shrink-0 font-mono text-xs text-stone-500">
@@ -147,11 +149,9 @@ export function TraceDetail(): ReactNode {
               새 낭독 전용 글자는 만들지 않는다(제목 구실 요소가 있으므로 UC-R35-02 의 「없으면」 갈래가 아님). */}
           <h1
             className="min-w-0 truncate font-mono text-2xl font-semibold text-stone-900"
-            title={trace?.rootOperation}
+            title={head?.title}
           >
-            {trace
-              ? shortenOperation(rootHttpDescription(spans, trace.rootOperation))
-              : 'Trace'}
+            {head?.text ?? 'Trace'}
           </h1>
           <span className="ml-auto flex shrink-0 items-center gap-3 font-mono text-sm text-stone-500">
             {trace && (

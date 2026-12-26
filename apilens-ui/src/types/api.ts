@@ -14,6 +14,14 @@ export interface TraceSummary {
   status: TraceStatus;
   spanCount: number;
   hasError: boolean;
+  /**
+   * [R36 · 설계 §2.3] 들어온 요청의 주소 = 메서드 + 빈칸 + 경로 틀(`GET /api/orders/{id}`). 값이 없으면 null 이고
+   * 옛 수집기(v0.12.0 이하) 응답에는 칸이 없다 — 화면은 `hasAddress`(lib/displayMode) 한 곳으로만 가른다.
+   * [S-64] BE `TraceSummary` · `TracePoint` record 의 `String rootAddress` · `String rootKind` → `string | null`.
+   */
+  rootAddress?: string | null;
+  /** [R36] 뿌리 구간의 종류(`SERVER` 등). 거르는 일은 서버가 하고, 화면은 이 값으로 그림을 가르지 않는다. */
+  rootKind?: string | null;
 }
 
 /** GET /v1/traces 응답 body. */
@@ -41,6 +49,9 @@ export interface TracePoint {
   durationMs: number;
   status: TraceStatus;
   hasError: boolean;
+  /** [R36] 목록 요약(`TraceSummary`)의 같은 칸과 같은 값. */
+  rootAddress?: string | null;
+  rootKind?: string | null;
 }
 
 /** 시간 칸 하나 — 행이 하나라도 든 칸만 온다(시작 시각 오름차순). 가장자리 칸의 건수는 창 안 몫만이다. */
