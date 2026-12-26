@@ -61,6 +61,8 @@ public record TracePointsResponse(
      * @param durationMs    end-to-end latency as stored (negative values are kept as they are)
      * @param status        OK or ERROR
      * @param hasError      convenience flag from the summary row
+     * @param rootAddress   same value as {@link TraceSummary#rootAddress()}
+     * @param rootKind      same value as {@link TraceSummary#rootKind()}
      */
     public record TracePoint(
             String traceId,
@@ -68,7 +70,9 @@ public record TracePointsResponse(
             long startTime,
             long durationMs,
             SpanStatus status,
-            boolean hasError
+            boolean hasError,
+            String rootAddress,
+            String rootKind
     ) {
     }
 

@@ -174,6 +174,14 @@ class OpenApiDocsIntegrationTest {
                 "/v1/traces without token must be 401 — proves the filter is active");
     }
 
+    /** [Phase R36] R36/AC-R36-02-17 — 새 거름 인자를 붙여도 토큰 없는 조회는 401 이다(인증 면제 목록 무접촉). */
+    @Test
+    void returns401OnRootKindFilteredReadsWithoutToken() {
+        for (String path : new String[]{"/v1/traces?rootKind=SERVER", "/v1/trace-points?service=x&since=0&until=1&rootKind=SERVER"}) {
+            assertEquals(HttpStatus.UNAUTHORIZED, rest.getForEntity(path, String.class).getStatusCode(), path);
+        }
+    }
+
     /**
      * [Phase R28] AC-28-01-12 — 새 대표 점 경로는 {@code /v1/setup/} 로 시작하지 않아 기본 차단이다(인증 면제 목록
      * 무접촉). 키를 설정한 상태에서 토큰 없이 부르면 <b>401</b> — 대표 점 본문이 나오지 않는다. 단위 시험(standalone

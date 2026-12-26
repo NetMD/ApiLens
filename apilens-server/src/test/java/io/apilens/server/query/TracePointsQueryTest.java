@@ -417,6 +417,49 @@ class TracePointsQueryTest {
                 "전제: 검색어가 걸리면 더 느린 비일치 행 대신 일치 행이 대표다(넘기지 않으면 n-ok-slow)");
     }
 
+    /**
+     * R36/AC-R36-02-8 · 02-9 · 06-2 · 06-7 — 주소 검색과 「들어온 요청만」이 목록 · 대표 점(두 갈래 모두) · 끊긴 요청(상태
+     * ERROR)에 <b>같게</b> 걸린다. 종류 다섯(SERVER · CLIENT · DB · INTERNAL · 없음)이 다 있는 창에서 조건마다 기대 id 를
+     * 먼저 단언하고 두 응답을 견준다. 바인딩 차례가 어긋나면 이 표가 갈라진다.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', nullValues = "-", value = {
+            "''|get,post,post-err,client,db,internal,old",
+            "&rootKind=|get,post,post-err,client,db,internal,old",
+            "&rootKind=SERVER|get,post,post-err",
+            "&q=orders/%7Bid%7D|get,post,post-err",
+            "&q=POST%20/api/orders|post,post-err",
+            "&q=/api/orders/42|-",
+            "&status=ERROR&q=/api/orders|post-err",
+            "&status=ERROR&rootKind=SERVER&q=/api|post-err",
+            "&rootKind=SERVER&q=Old|-",
+            "&q=Old|old"})
+    void appliesTheAddressSearchAndTheRootKindToTheListAndThePoints(String filter, String expectedIds) throws Exception {
+        insertRooted("get", 100, false, "Orders#get", "GET /api/orders/{id}", "SERVER");
+        insertRooted("post", 2_100, false, "Orders#post", "POST /api/orders/{id}", "SERVER");
+        insertRooted("post-err", 2_200, true, "Orders#post", "POST /api/orders/{id}", "SERVER");
+        insertRooted("client", 4_100, false, "Feign#call", null, "CLIENT");
+        insertRooted("db", 6_100, false, "SELECT x", null, "DB");
+        insertRooted("internal", 8_100, true, "Batch#poll", null, "INTERNAL");
+        insertRooted("old", 10_100, false, "Old#row", null, null);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new TraceQueryController(service)).build();
+        String window = "service=" + SVC + "&since=" + T0 + "&until=" + (T0 + ONE_MINUTE);
+
+        JsonNode list = json(mvc, "/v1/traces?" + window + filter).path("traces");
+        JsonNode points = json(mvc, "/v1/trace-points?" + window + filter);
+
+        assertEquals(expectedIds == null ? Set.of() : Set.of(expectedIds.split(",")), Set.copyOf(textValues(list, "traceId")));
+        assertExpectedFromList(points, list, filter);
+        for (JsonNode row : list) {
+            for (JsonNode point : points.path("points")) {
+                if (row.path("traceId").equals(point.path("traceId"))) {
+                    assertEquals(row.get("rootAddress"), point.get("rootAddress"), "두 응답의 주소가 같다");
+                    assertEquals(row.get("rootKind"), point.get("rootKind"), "두 응답의 종류가 같다");
+                }
+            }
+        }
+    }
+
     /** P15 — 검색어의 % · _ 는 글자 그대로 맞춘다(이스케이프 = 목록 경로와 같은 한 곳). */
     @ParameterizedTest
     @CsvSource({"%25,pct", "_,und"})
@@ -772,12 +815,12 @@ class TracePointsQueryTest {
         AtomicInteger failuresLeft = new AtomicInteger(2);
         TraceQueryRepository failing = new TraceQueryRepository(jdbc, jsonMapper) {
             @Override
-            public List<PointRow> findTracePoints(String s, long since, long until, SpanStatus status, String q,
-                                                  long bucketMs, int errorsMax) {
+            public List<PointRow> findTracePoints(String s, long since, long until, SpanStatus status,
+                                                  String rootKind, String q, long bucketMs, int errorsMax) {
                 if (failuresLeft.getAndDecrement() > 0) {
                     throw new IllegalStateException("repository failure for the test");
                 }
-                return super.findTracePoints(s, since, until, status, q, bucketMs, errorsMax);
+                return super.findTracePoints(s, since, until, status, rootKind, q, bucketMs, errorsMax);
             }
         };
         TraceQueryService svc = new TraceQueryService(failing);
@@ -983,7 +1026,8 @@ class TracePointsQueryTest {
 
     /**
      * [Phase R29] R29/AC-R29-33 verbatim: "형 변환 실패가 고정 영어 문장 400 {@code {error}} 다. 입력값({@code abc} ·
-     * {@code FOO})과 패키지 이름({@code io.apilens})이 안 실린다". 대표 점 2 + 목록 3 = 실행 5. SEC-R28-01.
+     * {@code FOO})과 패키지 이름({@code io.apilens})이 안 실린다". 대표 점 3 + 목록 5 = 실행 8. SEC-R28-01.
+     * [Phase R36] R36/AC-R36-06-7 — 뿌리 종류 거름의 틀린 값(소문자 포함)도 같은 고정 문장이다.
      */
     @ParameterizedTest
     @ValueSource(strings = {
@@ -991,6 +1035,9 @@ class TracePointsQueryTest {
             "/v1/trace-points?service=svc-a&since=0&until=1000&status=FOO",
             "/v1/traces?since=abc",
             "/v1/traces?status=FOO",
+            "/v1/traces?rootKind=FOO",
+            "/v1/traces?status=ERROR&rootKind=server",
+            "/v1/trace-points?service=svc-a&since=0&until=1000&rootKind=FOO",
             "/v1/traces?limit=abc"})
     void returnsAFixedSentenceForUnconvertibleParameters(String url) throws Exception {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new TraceQueryController(service)).build();
@@ -1037,8 +1084,9 @@ class TracePointsQueryTest {
         BlockingRepository blocking = new BlockingRepository(jdbc, jsonMapper);
         TraceQueryService busyAfterNoWait = new TraceQueryService(blocking) {
             @Override
-            public TracePointsResponse listTracePoints(String s, Long since, Long until, SpanStatus st, String q) {
-                return listTracePoints(s, since, until, st, q, 0L, System::nanoTime);
+            public TracePointsResponse listTracePoints(String s, Long since, Long until, SpanStatus st,
+                                                       RootKindFilter rootKind, String q) {
+                return listTracePoints(s, since, until, st, rootKind, q, 0L, System::nanoTime);
             }
         };
         ExecutorService pool = Executors.newFixedThreadPool(1);
@@ -1071,7 +1119,7 @@ class TracePointsQueryTest {
         assertEquals(List.of("bucketMs", "totalCount", "errorCount", "slowCount", "errorsReduced", "points", "buckets"),
                 fieldNames(body));
         assertEquals(2, body.path("points").size(), "전제: 점 둘");
-        assertEquals(List.of("traceId", "rootOperation", "startTime", "durationMs", "status", "hasError"),
+        assertEquals(List.of("traceId", "rootOperation", "startTime", "durationMs", "status", "hasError", "rootAddress", "rootKind"),
                 fieldNames(body.path("points").get(0)));
         assertEquals(List.of("start", "count", "errorCount"), fieldNames(body.path("buckets").get(0)));
         assertEquals("ERROR", body.path("points").get(1).path("status").asText());
@@ -1122,6 +1170,11 @@ class TracePointsQueryTest {
                                     status, span_count, service_count, has_error, received_at)
                 VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
                 """, id, rootOperation, svc, start, duration, error ? "ERROR" : "OK", error ? 1 : 0, start);
+    }
+
+    private void insertRooted(String id, long offset, boolean error, String operation, String address, String kind) {
+        insertOp(id, SVC, T0 + offset, 50, error, operation);
+        jdbc.update("UPDATE traces SET root_address = ?, root_kind = ? WHERE trace_id = ?", address, kind, id);
     }
 
     private static Object[] row(String id, String svc, long start, long duration, boolean error) {
@@ -1289,8 +1342,8 @@ class TracePointsQueryTest {
         }
 
         @Override
-        public List<PointRow> findTracePoints(String s, long since, long until, SpanStatus status, String q,
-                                              long bucketMs, int errorsMax) {
+        public List<PointRow> findTracePoints(String s, long since, long until, SpanStatus status,
+                                              String rootKind, String q, long bucketMs, int errorsMax) {
             calls.incrementAndGet();
             int now = running.incrementAndGet();
             maxRunning.accumulateAndGet(now, Math::max);

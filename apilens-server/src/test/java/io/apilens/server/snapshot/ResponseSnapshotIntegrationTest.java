@@ -55,6 +55,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -467,6 +468,30 @@ class ResponseSnapshotIntegrationTest {
         }
     }
 
+    /**
+     * [Phase R36] R36/AC-R36-02-13 — 변이 시험: {@code rootAddress} 를 뺀 응답 · 값이 다른 응답 · 인자가 없는 명세는 빨강,
+     * 요구 꼴은 접혀서 기준과 같다. 실제 서버를 부르는 매개변수 비교는 늘 초록이라 「빼면 빨강」을 재는 자리는 여기다.
+     */
+    @Test
+    void requiresTheRootColumnsOnTraceResponses() throws IOException {
+        JsonNode base = baselineTarget("SN-R30-02");
+        ObjectNode shaped = base.deepCopy();
+        ((ObjectNode) shaped.at("/body/trace")).put("rootAddress", "GET /orders/{id}").put("rootKind", "SERVER");
+        assertEquals(List.of(), compare("SN-R30-02", base, shaped, Set.of()), "요구 꼴은 차이 0");
+
+        ObjectNode missing = shaped.deepCopy();
+        ((ObjectNode) missing.at("/body/trace")).remove("rootAddress");
+        ObjectNode wrong = shaped.deepCopy();
+        ((ObjectNode) wrong.at("/body/trace")).put("rootAddress", "GET /orders/1");
+        JsonNode spec = baselineSpecTarget();
+        ObjectNode noParameter = (ObjectNode) r33Shaped(spec, true);
+        ((ArrayNode) noParameter.at("/body/paths/~1v1~1traces/get/parameters")).removeAll();
+        for (List<String> diffs : List.of(compare("SN-R30-02", base, missing, Set.of()),
+                compare("SN-R30-02", base, wrong, Set.of()), compare("SN-R30-13", spec, noParameter, Set.of()))) {
+            assertTrue(diffs.stream().anyMatch(d -> d.contains("AL-R36-1")), "빨강 — " + diffs);
+        }
+    }
+
     /** (메서드 · 경로 · 상태) 자리 이름 — {@link #R33_DECLARED_JSON_ERRORS} 의 꼴. */
     private static String errorSite(String method, String path, String status) {
         return method.toUpperCase(Locale.ROOT) + " " + path + " " + status;
@@ -513,11 +538,19 @@ class ResponseSnapshotIntegrationTest {
      * 기준 명세를 R33 요구 꼴로 바꾼 사본 — 응답 2xx 와 요청 본문을 JSON 두 키(agent jar = octet-stream)로 · 선언된 오류 응답
      * 네 자리({@link #R33_DECLARED_JSON_ERRORS})를 JSON 두 키로(withRef 면 공용 조각 참조 + 옮긴 예시 · 아니면 옛 inline schema 그대로).
      * [Phase R34] 대표 점 응답 schema 에 AL-R34-1 이 요구하는 {@code slowCount} 속성도 넣는다(지금 서버의 명세 꼴).
+     * [Phase R36] AL-R36-1 이 요구하는 두 칸과 조회 인자 {@code rootKind} 도 넣는다.
      */
     private static JsonNode r33Shaped(JsonNode target, boolean withRef) {
         ObjectNode copy = target.deepCopy();
         ((ObjectNode) copy.path("body").at(SLOW_COUNT_PROPS)).putObject("slowCount")
                 .put("type", "integer").put("format", "int64");
+        for (String props : ROOT_COLUMN_SCHEMAS) {
+            ((ObjectNode) copy.path("body").at(props)).set("rootAddress", stringSchema());
+            ((ObjectNode) copy.path("body").at(props)).set("rootKind", stringSchema());
+        }
+        for (String path : List.of("/v1/traces", "/v1/trace-points")) {
+            ((ArrayNode) copy.path("body").path("paths").path(path).path("get").path("parameters")).add(rootKindParameter());
+        }
         for (Map.Entry<String, JsonNode> p : copy.path("body").path("paths").properties()) {
             for (Map.Entry<String, JsonNode> m : p.getValue().properties()) {
                 JsonNode body = m.getValue().path("requestBody").path("content");
@@ -630,6 +663,7 @@ class ResponseSnapshotIntegrationTest {
         }
         // [Phase R34] R34/AC-R34-03-6 — AL-R34-1 은 R33 접기 뒤 · walk 앞(앞에 두면 R33 접기가 보는 트리가 달라진다).
         actBody = requireSlowCount(sn, actBody, diffs);
+        actBody = requireRootColumns(sn, actBody, diffs);
         Set<String> shapeOnly = new HashSet<>();
         for (String p : volatilePointers) {
             if (p.startsWith(sn + ":")) {
@@ -683,6 +717,72 @@ class ResponseSnapshotIntegrationTest {
         }
         return actBody;
     }
+
+    /**
+     * [Phase R36] R36/AC-R36-02-13 — AL-R36-1(요구 · 허용이 아니다 · 설계 정정 §3.7). 기준 자료(3.4.1)는 고치지 않는다 — 더해진
+     * 두 칸과 조회 인자 하나를 여기서 <b>요구</b>하고, 맞은 것만 접어 나머지를 기준과 대조한다(틀린 것은 남겨 walk 도 잡는다).
+     * ① 목록 · 상세 · 대표 점의 요약마다 주소 {@code GET /orders/{id}} · 종류 {@code SERVER}(고정 자료의 뿌리 셋 모두)
+     * ② 명세의 두 schema 속성(글자열)과 두 조회의 인자 {@code rootKind}. 칸의 차례는 {@link #requireSlowCount} 와 같이 못 본다.
+     */
+    static JsonNode requireRootColumns(String sn, JsonNode actBody, List<String> diffs) {
+        List<String> holders = switch (sn) {
+            case "SN-R30-01" -> elementPointers(actBody, "/traces");
+            case "SN-R30-02" -> List.of("/trace");
+            case "SN-R30-04" -> elementPointers(actBody, "/points");
+            case "SN-R30-13" -> ROOT_COLUMN_SCHEMAS;
+            default -> List.of();
+        };
+        if (holders.isEmpty() || actBody == null) {
+            return actBody;
+        }
+        boolean spec = "SN-R30-13".equals(sn);
+        JsonNode copy = actBody.deepCopy();
+        for (String holder : holders) {
+            JsonNode address = spec ? stringSchema() : JSON.getNodeFactory().textNode("GET /orders/{id}");
+            JsonNode kind = spec ? stringSchema() : JSON.getNodeFactory().textNode("SERVER");
+            foldRequired(sn, holder, copy.at(holder), "rootAddress", address, diffs);
+            foldRequired(sn, holder, copy.at(holder), "rootKind", kind, diffs);
+        }
+        for (String path : spec ? List.of("/v1/traces", "/v1/trace-points") : List.<String>of()) {
+            JsonNode params = copy.path("paths").path(path).path("get").path("parameters");
+            int at = -1;
+            for (int i = 0; i < params.size(); i++) {
+                at = "rootKind".equals(params.get(i).path("name").asText()) ? i : at;
+            }
+            if (at < 0 || !params.get(at).equals(rootKindParameter())) {
+                diffs.add(sn + ":" + path + " AL-R36-1 required parameter " + rootKindParameter() + " but was " + params.path(at));
+            } else {
+                ((ArrayNode) params).remove(at);
+            }
+        }
+        return copy;
+    }
+
+    private static void foldRequired(String sn, String holder, JsonNode node, String field, JsonNode want, List<String> diffs) {
+        if (!want.equals(node.get(field))) {
+            diffs.add(sn + ":" + holder + "/" + field + " AL-R36-1 required " + want + " but was " + node.get(field));
+            return;
+        }
+        ((ObjectNode) node).remove(field);
+    }
+
+    private static List<String> elementPointers(JsonNode body, String array) {
+        return IntStream.range(0, body == null ? 0 : body.at(array).size()).mapToObj(i -> array + "/" + i).toList();
+    }
+
+    private static ObjectNode stringSchema() {
+        return JSON.createObjectNode().put("type", "string");
+    }
+
+    private static ObjectNode rootKindParameter() {
+        ObjectNode p = JSON.createObjectNode().put("name", "rootKind").put("in", "query").put("required", false);
+        p.putObject("schema").put("type", "string").putArray("enum").add("SERVER");
+        return p;
+    }
+
+    /** SN-R30-13 명세에서 두 칸이 더해진 schema 의 속성 자리(AL-R36-1 이 보는 곳). */
+    private static final List<String> ROOT_COLUMN_SCHEMAS =
+            List.of("/components/schemas/TraceSummary/properties", "/components/schemas/TracePoint/properties");
 
     /** SN-R30-13 명세에서 대표 점 응답 schema 의 속성 자리(AL-R34-1 이 보는 곳). */
     private static final String SLOW_COUNT_PROPS = "/components/schemas/TracePointsResponse/properties";

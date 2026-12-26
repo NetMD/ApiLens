@@ -29,6 +29,9 @@ import io.apilens.common.SpanStatus;
  * @param status        OK or ERROR
  * @param spanCount     total spans in this trace
  * @param hasError      convenience flag, equivalent to {@code status == ERROR}
+ * @param rootAddress   HTTP method + space + route template of the root span ({@code "GET /orders/{id}"}); {@code null} when
+ *                      the root is not an incoming request, carries no route, or the row predates v0.13.0
+ * @param rootKind      span kind of the root span ({@code SERVER} = incoming request); {@code null} when unknown
  */
 public record TraceSummary(
         String traceId,
@@ -38,6 +41,9 @@ public record TraceSummary(
         long durationMs,
         SpanStatus status,
         int spanCount,
-        boolean hasError
+        boolean hasError,
+        // [Phase R36] R36/AC-R36-02-13 — 새 칸은 맨 뒤에만 더한다(JSON 차례 = 필드 차례 · 값이 없어도 null 로 싣는다)
+        String rootAddress,
+        String rootKind
 ) {
 }

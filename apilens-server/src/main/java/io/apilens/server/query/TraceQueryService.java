@@ -76,6 +76,12 @@ public class TraceQueryService {
     // 서로 대신 쓰지 않는다. 화면 colors.ts 의 SLOW_THRESHOLD_MS 와 같은 값이어야 한다(경계 시험이 양쪽에 하나씩).
     static final long SLOW_THRESHOLD_MS = 1_000L;
 
+    /**
+     * Accepted values of the {@code rootKind} request parameter. {@code SERVER} keeps only incoming requests; anything else fails
+     * parameter conversion and becomes the fixed 400.
+     */
+    public enum RootKindFilter { SERVER }
+
     private static final Logger log = LoggerFactory.getLogger(TraceQueryService.class);
 
     /** 점이 정상 먼저 · 오류 나중(빨간 점이 위에) · 그 안에서 시작 시각 · trace id 오름차순(설계 §2.1). */
@@ -144,15 +150,30 @@ public class TraceQueryService {
         return listTraces(service, since, until, status, null, requestedLimit, cursorParam);
     }
 
+    /** {@code rootKind} 미사용 호출 형태 유지용 — 거름 없음으로 위임. */
+    public TraceListResponse listTraces(
+            String service,
+            Long since,
+            Long until,
+            SpanStatus status,
+            String q,
+            Integer requestedLimit,
+            String cursorParam
+    ) {
+        return listTraces(service, since, until, status, null, q, requestedLimit, cursorParam);
+    }
+
     /**
-     * // [Phase R12] AC-C2-1 — FR-C2: q = root_operation 풀 FQCN 부분 일치 검색
+     * // [Phase R12] AC-C2-1 — FR-C2: q = 부분 일치 검색. [Phase R36] R36/AC-R36-02-7 — 이름(풀 FQCN) 또는 주소
      * // (LIKE escape 는 repository 단일 책임 — FE 이스케이프 금지, 이중 처리 방지).
+     * // [Phase R36] R36/AC-R36-06-7 — rootKind = 뿌리 종류 거름(null = 전체).
      */
     public TraceListResponse listTraces(
             String service,
             Long since,
             Long until,
             SpanStatus status,
+            RootKindFilter rootKind,
             String q,
             Integer requestedLimit,
             String cursorParam
@@ -163,7 +184,7 @@ public class TraceQueryService {
                 : CursorCodec.decode(cursorParam);
 
         // fetch limit+1 so we know whether more pages exist
-        List<TraceSummary> rows = repo.findTraces(service, since, until, status, q, limit + 1, cursor);
+        List<TraceSummary> rows = repo.findTraces(service, since, until, status, kindName(rootKind), q, limit + 1, cursor);
 
         String nextCursor = null;
         if (rows.size() > limit) {
@@ -209,12 +230,24 @@ public class TraceQueryService {
         return new ServiceListResponse(repo.findServicesWithHealth(now));
     }
 
+    /** {@code rootKind} 미사용 호출 형태 유지용 — 거름 없음으로 위임. */
+    public TracePointsResponse listTracePoints(String service, Long since, Long until, SpanStatus status, String q) {
+        return listTracePoints(service, since, until, status, null, q);
+    }
+
     /**
      * [Phase R28] AC-28-01-1/AC-28-01-5/AC-28-01-8 — representative points of one window (production entry).
      * The window is validated before the permit is taken; the permit wait and the clock are the defaults.
      */
-    public TracePointsResponse listTracePoints(String service, Long since, Long until, SpanStatus status, String q) {
-        return listTracePoints(service, since, until, status, q, POINTS_PERMIT_WAIT_MS, System::nanoTime);
+    public TracePointsResponse listTracePoints(String service, Long since, Long until, SpanStatus status,
+                                               RootKindFilter rootKind, String q) {
+        return listTracePoints(service, since, until, status, rootKind, q, POINTS_PERMIT_WAIT_MS, System::nanoTime);
+    }
+
+    /** 시험 전용 · {@code rootKind} 미사용 호출 형태 유지용. */
+    TracePointsResponse listTracePoints(String service, Long since, Long until, SpanStatus status, String q,
+                                        long permitWaitMs, LongSupplier nanoClock) {
+        return listTracePoints(service, since, until, status, null, q, permitWaitMs, nanoClock);
     }
 
     /**
@@ -224,8 +257,8 @@ public class TraceQueryService {
      * 허가가 없으므로 finally 밖) ③ 얻은 <b>바로 다음 문장이 try</b>(획득과 try 사이 문장 0) ④ 허가는 질의가
      * 실제로 끝난 뒤 finally 에서만 푼다(정상 · 예외 모두) ⑤ 응답 조립은 허가 밖.
      */
-    TracePointsResponse listTracePoints(String service, Long since, Long until, SpanStatus status, String q,
-                                        long permitWaitMs, LongSupplier nanoClock) {
+    TracePointsResponse listTracePoints(String service, Long since, Long until, SpanStatus status,
+                                        RootKindFilter rootKind, String q, long permitWaitMs, LongSupplier nanoClock) {
         long bucketMs = validateAndPickBucket(service, since, until);
         List<TraceQueryRepository.PointRow> rows;                  // 선언은 획득 앞에 둔다(획득과 try 사이 문장 0)
         long elapsedMs;
@@ -245,7 +278,7 @@ public class TraceQueryService {
         }
         try {
             long started = nanoClock.getAsLong();
-            rows = repo.findTracePoints(service, since, until, status, q, bucketMs, POINTS_ERRORS_MAX);
+            rows = repo.findTracePoints(service, since, until, status, kindName(rootKind), q, bucketMs, POINTS_ERRORS_MAX);
             elapsedMs = (nanoClock.getAsLong() - started) / 1_000_000L;
         } finally {
             pointsPermits.release();
@@ -262,6 +295,10 @@ public class TraceQueryService {
                     elapsedMs, until - since, bucketMs, response.totalCount());
         }
         return response;
+    }
+
+    private static String kindName(RootKindFilter rootKind) {
+        return rootKind == null ? null : rootKind.name();
     }
 
     /**
@@ -317,7 +354,7 @@ public class TraceQueryService {
                 slowCount += row.slowCount();
             } else {
                 points.add(new TracePoint(row.traceId(), row.rootOperation(), row.startTime(), row.durationMs(),
-                        row.status(), row.hasError()));
+                        row.status(), row.hasError(), row.rootAddress(), row.rootKind()));
             }
         }
         buckets.sort(Comparator.comparingLong(TraceBucket::start));

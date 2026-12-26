@@ -37,6 +37,9 @@ import org.sqlite.SQLiteDataSource;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -47,8 +50,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * <p>비협상 anchor (EXT-005 verbatim 인용):
  * <ul>
- *   <li>D-03: "필터는 status + operation 검색 — duration 필터는 작업 외" → 본 테스트도
- *       duration 필터 케이스를 추가하지 않는다</li>
+ *   <li>D-03: "duration 필터는 작업 외" → 본 테스트도 duration 필터 케이스를 추가하지 않는다
+ *       ([Phase R36] 거름 = 상태 · 뿌리 종류 · 검색(이름 또는 주소))</li>
  *   <li>AC-A3-1: traceCount = 최근 24h (start_time 기준) — "전수 COUNT 패턴 부재"</li>
  *   <li>W-C2 (Design §8.4): LIKE 는 파라미터 바인딩 + escapeLike — 검색어 리터럴 매칭만</li>
  * </ul>
@@ -156,6 +159,28 @@ class TraceQueryRepositoryTest {
         assertEquals("t-mix", mix.get(0).traceId());
     }
 
+    /**
+     * R36/AC-R36-02-7 · 02-10 · 02-11 · 02-12 — 수신한 요청을 주소의 일부로도 「메서드 + 빈칸 + 경로 틀」로도 찾는다.
+     * 값이 든 실제 경로로는 안 걸리고(뜻한 동작), 이름 검색은 그대로이며, 메타 글자는 주소에서도 글자 그대로다.
+     */
+    @Test
+    void findsTracesByAddressAsWellAsByName() {
+        ingestRequest("t-get", "com.acme.OrderController#get", "GET", "/orders/{id}", "/orders/42");
+        ingestRequest("t-post", "com.acme.OrderController#post", "POST", "/orders/{id}", "/orders/42");
+        ingestRequest("t-pay", "com.acme.PayController#list", "GET", "/pay_ments/100%\\x", "/pay_ments/100%\\x");
+        ingestTrace("t-batch", "svc", "com.acme.Batch#orders", 2_000L);
+
+        assertEquals(Set.of("t-get", "t-post"), idsByQuery("rders/{i"));
+        assertEquals(Set.of("t-post"), idsByQuery("POST /orders/{id}"));
+        assertEquals(Set.of(), idsByQuery("/orders/42"));
+        assertEquals(Set.of("t-get", "t-post", "t-batch"), idsByQuery("orde"), "이름 또는 주소");
+        assertEquals(Set.of("t-batch"), idsByQuery("Batch#orders"), "주소 없는 행도 이름으로 찾는다");
+        assertEquals(Set.of("t-pay"), idsByQuery("y_ments"));
+        assertEquals(Set.of(), idsByQuery("pay_m_nts"));
+        assertEquals(Set.of("t-pay"), idsByQuery("100%\\"));
+        assertEquals(Set.of(), idsByQuery("GET %"));
+    }
+
     @Test
     void escapesBackslashBeforePercentAndUnderscore() {
         // escapeLike 단일 거주지 (Design §3.1.7) — 순서 의무: 백슬래시 최우선
@@ -171,6 +196,16 @@ class TraceQueryRepositoryTest {
 
     private List<TraceSummary> findByQuery(String q) {
         return repository.findTraces(null, null, null, null, q, 100, null);
+    }
+
+    private Set<String> idsByQuery(String q) {
+        return findByQuery(q).stream().map(TraceSummary::traceId).collect(Collectors.toSet());
+    }
+
+    private void ingestRequest(String traceId, String operation, String method, String route, String url) {
+        ingestService.ingest(new IngestRequest(List.of(new Span(
+                traceId + "-root", traceId, null, "svc", operation, SpanKind.SERVER, 1_000L, 1_050L, SpanStatus.OK,
+                Map.of("http.method", method, "http.route", route, "http.url", url), List.of()))));
     }
 
     private void ingestTrace(String traceId, String serviceName, String rootOperation, long startTime) {

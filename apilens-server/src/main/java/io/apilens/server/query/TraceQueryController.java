@@ -57,8 +57,9 @@ public class TraceQueryController {
         this.service = service;
     }
 
-    // [Phase R12] AC-C2-1 — FR-C2: `q` param 신설 (root_operation 풀 FQCN 부분 일치).
-    // D-03 비협상: 필터는 status + operation 검색만 — duration 필터 param 추가 금지.
+    // [Phase R12] AC-C2-1 — FR-C2: `q` param 신설(부분 일치). [Phase R36] R36/AC-R36-02-7 — 이름(풀 FQCN) 또는 주소에 맞는다.
+    // [Phase R36] R36/AC-R36-06-7 — 거름 = 상태 · 뿌리 종류(`rootKind=SERVER` = 들어온 요청만 · 모르는 값은 400) · 검색.
+    // D-03 비협상: 걸린 시간(duration) 거름 param 추가 금지.
     // [Phase R16] FR-04 — 상위 핵심 @Operation(§4.4 T-08). 응답 스키마는 반환 record 자동 도출(§4.3).
     // [Phase R28] AC-28-01-12 — 요약 글만 고쳤다(차트는 이제 대표 점 경로가 그린다 · 응답 모양 · 인자 불변).
     @Operation(summary = "Trace 목록 조회 (대시보드 리스트)")
@@ -69,11 +70,12 @@ public class TraceQueryController {
             @RequestParam(required = false) Long since,
             @RequestParam(required = false) Long until,
             @RequestParam(required = false) SpanStatus status,
+            @RequestParam(required = false) TraceQueryService.RootKindFilter rootKind,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Integer limit,
             @RequestParam(required = false) String cursor
     ) {
-        return this.service.listTraces(service, since, until, status, q, limit, cursor);
+        return this.service.listTraces(service, since, until, status, rootKind, q, limit, cursor);
     }
 
     /**
@@ -92,9 +94,10 @@ public class TraceQueryController {
             @RequestParam(required = false) Long since,
             @RequestParam(required = false) Long until,
             @RequestParam(required = false) SpanStatus status,
+            @RequestParam(required = false) TraceQueryService.RootKindFilter rootKind,
             @RequestParam(required = false) String q
     ) {
-        return this.service.listTracePoints(service, since, until, status, q);
+        return this.service.listTracePoints(service, since, until, status, rootKind, q);
     }
 
     // [Phase R16] FR-04 — 상위 핵심 @Operation(§4.4 T-09).

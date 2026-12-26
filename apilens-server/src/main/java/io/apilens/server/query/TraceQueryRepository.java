@@ -71,28 +71,37 @@ public class TraceQueryRepository {
         this.mapper = mapper;
     }
 
+    /** {@code rootKind} 미사용 호출 형태 유지용 — 거름 없음으로 위임. */
+    public List<TraceSummary> findTraces(String service, Long since, Long until, SpanStatus status, String q,
+                                         int fetchLimit, CursorCodec.Cursor cursor) {
+        return findTraces(service, since, until, status, null, q, fetchLimit, cursor);
+    }
+
     /**
      * List traces with optional filters and keyset pagination.
      * Caller passes {@code fetchLimit = limit + 1} to detect whether a next page exists.
      *
-     * <p>// [Phase R12] AC-C2-1/AC-C2-2 — FR-C2: {@code q} = root_operation 풀 FQCN 부분 일치
-     * // (BL-09 — shortenOperation 은 FE 표시 전용, BE 검색 경로와 무접점).
+     * <p>// [Phase R12] AC-C2-1/AC-C2-2 — FR-C2: {@code q} = 부분 일치. [Phase R36] R36/AC-R36-02-7 — 이름(풀 FQCN) 또는
+     * // 주소(메서드 + 경로 틀) 둘 중 하나에 맞으면 된다 — 사용자 명시 비협상 결정(UD-R36-3). 주소 없는 행은 이름으로만
+     * // 맞는다(BL-09 — shortenOperation 은 FE 표시 전용, BE 검색 경로와 무접점).
+     * // [Phase R36] R36/AC-R36-06-2 — {@code rootKind} = 뿌리 종류 거름(null = 전체). 종류 없는 옛 행은 걸면 빠진다.
      * // W-C2 (Design §8.4): JdbcTemplate 파라미터 바인딩 강제 — 검색어의 SQL 문자열 연결 금지.
      * // 인덱스 없는 LIKE 수용 근거 (AC-C2-2): A4 인덱스(service_name, start_time) prefix 가
-     * // 윈도우를 먼저 좁힌 뒤 LIKE 는 잔여 행 필터 — FTS 는 작업 외 (이연).
+     * // 윈도우를 먼저 좁힌 뒤 LIKE 둘은 잔여 행 필터 — FTS 는 작업 외 (이연).
      */
     public List<TraceSummary> findTraces(
             String service,
             Long since,
             Long until,
             SpanStatus status,
+            String rootKind,
             String q,
             int fetchLimit,
             CursorCodec.Cursor cursor
     ) {
         StringBuilder sql = new StringBuilder("""
                 SELECT trace_id, root_operation, service_name, start_time, duration_ms,
-                       status, span_count, has_error
+                       status, span_count, has_error, root_address, root_kind
                 FROM traces
                 WHERE 1=1
                 """);
@@ -113,10 +122,16 @@ public class TraceQueryRepository {
             sql.append(" AND status = ?");
             params.add(status.name());
         }
+        if (rootKind != null) {
+            sql.append(" AND root_kind = ?");
+            params.add(rootKind);
+        }
         if (q != null && !q.isBlank()) {
             // E-07: 검색어의 %/_/\ 는 리터럴 매칭 — escapeLike 단일 메서드 (백슬래시 최우선)
-            sql.append(" AND root_operation LIKE ? ESCAPE '\\'");
-            params.add("%" + escapeLike(q.trim()) + "%");
+            String likePattern = "%" + escapeLike(q.trim()) + "%";
+            sql.append(" AND (root_operation LIKE ? ESCAPE '\\' OR root_address LIKE ? ESCAPE '\\')");
+            params.add(likePattern);
+            params.add(likePattern);
         }
         if (cursor != null) {
             // (start_time, trace_id) DESC pagination: fetch rows strictly "below" the cursor row
@@ -177,12 +192,20 @@ public class TraceQueryRepository {
             long startTime,
             long durationMs,
             SpanStatus status,
-            boolean hasError
+            boolean hasError,
+            String rootAddress,
+            String rootKind
     ) {
     }
 
     /** 문장과 인자 한 벌 — 같은 조립에서 함께 나온다(위 (ㅁ)). */
     private record PointsStatement(String sql, Object[] args) {
+    }
+
+    /** {@code rootKind} 미사용 호출 형태 유지용 — 거름 없음으로 위임. */
+    public List<PointRow> findTracePoints(String service, long since, long until, SpanStatus status, String q,
+                                          long bucketMs, int errorsMax) {
+        return findTracePoints(service, since, until, status, null, q, bucketMs, errorsMax);
     }
 
     /**
@@ -192,24 +215,29 @@ public class TraceQueryRepository {
      * @param bucketMs  bucket size chosen by the service (bound as a Java long — integer division)
      * @param errorsMax error safety cap; above it errors are reduced to the slowest one per bucket
      */
-    public List<PointRow> findTracePoints(String service, long since, long until, SpanStatus status, String q,
-                                          long bucketMs, int errorsMax) {
+    public List<PointRow> findTracePoints(String service, long since, long until, SpanStatus status,
+                                          String rootKind, String q, long bucketMs, int errorsMax) {
         // 검색어: 목록 경로와 같은 규칙 — 앞뒤 공백을 뺀 값이 비면 걸지 않는다 · 이스케이프는 escapeLike 한 곳.
         String likePattern = (q == null || q.isBlank()) ? null : "%" + escapeLike(q.trim()) + "%";
-        PointsStatement st = pointsStatement(service, since, until, status, likePattern, bucketMs, errorsMax);
+        PointsStatement st = pointsStatement(service, since, until, status, rootKind, likePattern, bucketMs, errorsMax);
         return jdbc.query(st.sql(), POINT_ROW_MAPPER, st.args());
     }
 
+    static String pointsSql(boolean withStatus, boolean withQ) {
+        return pointsSql(withStatus, false, withQ);
+    }
+
     /**
-     * 시험 · 측정 틀 전용 — 걸 조건(status · q)의 있고 없음에 따른 문장 원문. 실제 조회와 <b>같은 조립</b>을 타므로
+     * 시험 · 측정 틀 전용 — 걸 조건(status · rootKind · q)의 있고 없음에 따른 문장 원문. 실제 조회와 <b>같은 조립</b>을 타므로
      * 측정 틀이 복사한 문장이 운영 문장과 어긋나지 않는다(설계 §2.3 · GATE-Q1).
      */
-    static String pointsSql(boolean withStatus, boolean withQ) {
-        return pointsStatement("", 0L, 1L, withStatus ? SpanStatus.ERROR : null, withQ ? "%%" : null, 1L, 0).sql();
+    static String pointsSql(boolean withStatus, boolean withKind, boolean withQ) {
+        return pointsStatement("", 0L, 1L, withStatus ? SpanStatus.ERROR : null, withKind ? "SERVER" : null,
+                withQ ? "%%" : null, 1L, 0).sql();
     }
 
     private static PointsStatement pointsStatement(String service, long since, long until, SpanStatus status,
-                                                   String likePattern, long bucketMs, int errorsMax) {
+                                                   String rootKind, String likePattern, long bucketMs, int errorsMax) {
         StringBuilder sql = new StringBuilder();
         List<Object> args = new ArrayList<>();
         // ① 칸 크기 · ② 느림 문턱 · ③④⑤ 서비스 · 창 — 칸 묶음은 창 안 행을 인덱스 범위로 한 번 훑는다.
@@ -221,26 +249,32 @@ public class TraceQueryRepository {
         args.add(service);
         args.add(since);
         args.add(until);
-        appendPointsFilters(sql, args, "", status, likePattern);                  // ⑤⑥ 있을 때만
+        // [Phase R36] 있을 때만 붙는 조건은 두 자리 모두 상태 → 종류 → 검색(이름 · 주소 두 인자) 차례다.
+        appendPointsFilters(sql, args, "", status, rootKind, likePattern);        // ⑥⑦⑧⑨ 있을 때만
         sql.append(POINTS_AGG_TAIL_AND_REPRESENTATIVES);
-        args.add(errorsMax);                                                       // ⑦ 넘침 갈래 문턱
+        args.add(errorsMax);                                                       // ⑩ 넘침 갈래 문턱
         args.add(service);
         args.add(since);
-        args.add(until);                                                           // ⑧⑨⑩ 평소 갈래 창
-        appendPointsFilters(sql, args, "t.", status, likePattern);                 // ⑪⑫ 있을 때만
+        args.add(until);                                                           // ⑪⑫⑬ 평소 갈래 창
+        appendPointsFilters(sql, args, "t.", status, rootKind, likePattern);       // ⑭⑮⑯⑰ 있을 때만
         sql.append(POINTS_EVERY_ERROR_TAIL);
-        args.add(errorsMax);                                                       // ⑬ 평소 갈래 문턱
+        args.add(errorsMax);                                                       // ⑱ 평소 갈래 문턱
         return new PointsStatement(sql.toString(), args.toArray());
     }
 
     private static void appendPointsFilters(StringBuilder sql, List<Object> args, String alias,
-                                            SpanStatus status, String likePattern) {
+                                            SpanStatus status, String rootKind, String likePattern) {
         if (status != null) {
             sql.append("                   AND ").append(alias).append("status = ?\n");
             args.add(status.name());
         }
+        if (rootKind != null) {
+            sql.append("                   AND ").append(alias).append("root_kind = ?\n");
+            args.add(rootKind);
+        }
         if (likePattern != null) {
-            sql.append("                   AND ").append(alias).append("root_operation LIKE ? ESCAPE '\\'\n");
+            sql.append("                   AND (" + alias + "root_operation LIKE ? ESCAPE '\\' OR " + alias + "root_address LIKE ? ESCAPE '\\')\n");
+            args.add(likePattern);
             args.add(likePattern);
         }
     }
@@ -285,23 +319,25 @@ public class TraceQueryRepository {
                  , NULL      AS duration_ms
                  , NULL      AS status
                  , NULL      AS has_error
+                 , NULL      AS root_address
+                 , NULL      AS root_kind
               FROM agg a
             UNION ALL
             SELECT 'P', a.b, NULL, NULL, NULL
-                 , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error
+                 , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error, t.root_address, t.root_kind
               FROM agg a
               JOIN traces t ON t.trace_id = substr(a.ok_key, 20)
              WHERE a.ok_key IS NOT NULL
             UNION ALL
             SELECT 'P', a.b, NULL, NULL, NULL
-                 , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error
+                 , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error, t.root_address, t.root_kind
               FROM agg a
               JOIN traces t ON t.trace_id = substr(a.err_key, 20)
              WHERE a.err_key IS NOT NULL
                AND (SELECT errs FROM tot) > ?
             UNION ALL
             SELECT 'P', NULL, NULL, NULL, NULL
-                 , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error
+                 , t.trace_id, t.root_operation, t.start_time, t.duration_ms, t.status, t.has_error, t.root_address, t.root_kind
               FROM traces t
              WHERE t.service_name = ?
                AND t.start_time >= ?
@@ -317,7 +353,7 @@ public class TraceQueryRepository {
     private static final RowMapper<PointRow> POINT_ROW_MAPPER = (rs, rowNum) -> {
         if ("B".equals(rs.getString("kind"))) {
             return new PointRow(true, rs.getLong("b"), rs.getLong("cnt"), rs.getLong("err_cnt"),
-                    rs.getLong("slow_cnt"), null, null, 0L, 0L, null, false);
+                    rs.getLong("slow_cnt"), null, null, 0L, 0L, null, false, null, null);
         }
         String status = rs.getString("status");
         return new PointRow(false, 0L, 0L, 0L, 0L,
@@ -326,7 +362,9 @@ public class TraceQueryRepository {
                 rs.getLong("start_time"),
                 rs.getLong("duration_ms"),
                 status == null ? null : SpanStatus.valueOf(status),
-                rs.getInt("has_error") == 1);
+                rs.getInt("has_error") == 1,
+                rs.getString("root_address"),
+                rs.getString("root_kind"));
     };
 
     public Optional<TraceSummary> findTraceSummary(String traceId) {
@@ -334,7 +372,7 @@ public class TraceQueryRepository {
             TraceSummary t = jdbc.queryForObject(
                     """
                             SELECT trace_id, root_operation, service_name, start_time, duration_ms,
-                                   status, span_count, has_error
+                                   status, span_count, has_error, root_address, root_kind
                             FROM traces
                             WHERE trace_id = ?
                             """,
@@ -589,7 +627,9 @@ public class TraceQueryRepository {
             rs.getLong("duration_ms"),
             SpanStatus.valueOf(rs.getString("status")),
             rs.getInt("span_count"),
-            rs.getInt("has_error") == 1
+            rs.getInt("has_error") == 1,
+            rs.getString("root_address"),
+            rs.getString("root_kind")
     );
 
     private RowMapper<SpanDto> spanRowMapper() {
