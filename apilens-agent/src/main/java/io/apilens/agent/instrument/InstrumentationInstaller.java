@@ -107,28 +107,7 @@ public final class InstrumentationInstaller {
                                AgentLogger logger) {
         QUEUE = queue;
         MASKING = masking;
-        // 사용자 앱 DTO에 java.time.LocalDateTime/Instant 등이 있어도 직렬화 가능하게 JavaTimeModule 등록.
-        // timestamps(epoch) 대신 ISO-8601 문자열로 — 사람이 trace UI에서 직접 읽기 위함.
-        MAPPER = new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        // [R11] AC-F-R11-05 (D-P0-01 비협상 — verbatim 인용)
-        //   본질: agent AdviceSupport.serializeReturn → Jackson → FileSystemResource.getOutputStream()
-        //         → mp4 0바이트 truncate 차단 (Layer 3 — ResourceMixIn 등록).
-        //         Spring 의 Resource 인터페이스 5 위험 getter (getOutputStream / getInputStream /
-        //         getFile / getURI / getURL) 를 Jackson traverse 에서 영구 제외.
-        //         Spring 미존재 앱은 ClassNotFoundException 으로 silent skip (US-05 정합).
-        //   회귀 가드 grep: 정방향 = `Class.forName("org.springframework.core.io.Resource"` (1 hit) +
-        //                    `addMixIn` (1 hit) / 반대방향 = `ClassNotFoundException` catch 누락 0 hit
-        //   CLAUDE.md 인용: "아키텍처 핵심 원칙 — Agent 자체 장애가 호스트 앱에 영향 0"
-        try {
-            Class<?> resourceCls = Class.forName(
-                    "org.springframework.core.io.Resource", false,
-                    InstrumentationInstaller.class.getClassLoader());
-            MAPPER.addMixIn(resourceCls, ResourceMixIn.class);
-        } catch (ClassNotFoundException ignore) {
-            // Spring 없는 일반 자바 앱 — MixIn 미등록 silent skip
-        }
+        MAPPER = payloadMapper();
         LOGGER = logger;
         SERVICE_NAME = config.serviceName();
         PAYLOAD_MAX_BYTES = config.payloadMaxBytes();
@@ -220,6 +199,39 @@ public final class InstrumentationInstaller {
             // host app must keep running even if instrumentation fails entirely
             logger.error("instrumentation install failed; agent transport-only mode", t);
         }
+    }
+
+    /**
+     * The mapper that turns host arguments and return values into bodies. Not public — its
+     * signature carries a type that the shadow jar relocates.
+     */
+    static ObjectMapper payloadMapper() {
+        // 사용자 앱 DTO에 java.time.LocalDateTime/Instant 등이 있어도 직렬화 가능하게 JavaTimeModule 등록.
+        // timestamps(epoch) 대신 ISO-8601 문자열로 — 사람이 trace UI에서 직접 읽기 위함.
+        ObjectMapper mapper = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .registerModule(UnsafeTypes.module())
+                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        // [R11] AC-F-R11-05 (D-P0-01 비협상 — verbatim 인용)
+        //   본질: agent AdviceSupport.serializeReturn → Jackson → FileSystemResource.getOutputStream()
+        //         → mp4 0바이트 truncate 차단 (Layer 3 — ResourceMixIn 등록).
+        //         Spring 의 Resource 인터페이스 5 위험 getter (getOutputStream / getInputStream /
+        //         getFile / getURI / getURL) 를 Jackson traverse 에서 영구 제외.
+        //         Spring 미존재 앱은 ClassNotFoundException 으로 silent skip (US-05 정합).
+        //   [Phase R36] java -jar 로 띄운 앱에서는 Spring 이 agent 로더에 없어 이 겹이 안 걸린다.
+        //         거기서 막는 것은 위의 UnsafeTypes 다(R36/AC-R36-12-2).
+        //   회귀 가드 grep: 정방향 = `Class.forName("org.springframework.core.io.Resource"` (1 hit) +
+        //                    `addMixIn` (1 hit) / 반대방향 = `ClassNotFoundException` catch 누락 0 hit
+        //   CLAUDE.md 인용: "아키텍처 핵심 원칙 — Agent 자체 장애가 호스트 앱에 영향 0"
+        try {
+            Class<?> resourceCls = Class.forName(
+                    "org.springframework.core.io.Resource", false,
+                    InstrumentationInstaller.class.getClassLoader());
+            mapper.addMixIn(resourceCls, ResourceMixIn.class);
+        } catch (ClassNotFoundException ignore) {
+            // Spring 없는 일반 자바 앱 — MixIn 미등록 silent skip
+        }
+        return mapper;
     }
 
     // ─── [Phase R31] 설계 DD-R31-18 — install() 이 쓰는 조각들([Phase R36] withControllers 를 더함). 직조 시험이 production 과 같은

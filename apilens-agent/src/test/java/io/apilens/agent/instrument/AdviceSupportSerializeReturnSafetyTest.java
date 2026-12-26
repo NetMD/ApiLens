@@ -15,22 +15,38 @@
  */
 package io.apilens.agent.instrument;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.description.modifier.Visibility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Array;
+import java.lang.reflect.Proxy;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -54,21 +70,8 @@ class AdviceSupportSerializeReturnSafetyTest {
 
     @BeforeEach
     void setup() {
-        // MAPPER 는 InstrumentationInstaller 의 static field — 본 테스트가 직접 초기화.
-        // (production install() 과 동일 옵션 + ResourceMixIn 등록 — Layer 3 정합 검증)
-        ObjectMapper mapper = new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        try {
-            Class<?> resourceCls = Class.forName(
-                    "org.springframework.core.io.Resource", false,
-                    InstrumentationInstaller.class.getClassLoader());
-            mapper.addMixIn(resourceCls, ResourceMixIn.class);
-        } catch (ClassNotFoundException ignore) {
-            // Spring 미존재 환경 — Layer 3 skip 정상 (test 자체는 진행 가능,
-            // RT-P0-01/02 는 Spring 가용 가정 — apilens-agent testRuntime 에 spring-boot-starter-test 포함)
-        }
-        InstrumentationInstaller.MAPPER = mapper;
+        // [Phase R36] production install() 이 쓰는 변환기를 그대로 받는다(베낀 설정이 갈라지지 않게).
+        InstrumentationInstaller.MAPPER = InstrumentationInstaller.payloadMapper();
         InstrumentationInstaller.DEBUG = false;
     }
 
@@ -193,6 +196,195 @@ class AdviceSupportSerializeReturnSafetyTest {
                 "serializeArgs must use [skipped:...] placeholder for FileSystemResource");
         assertEquals(1024, Files.size(tempFile),
                 "host app file size must be preserved (serializeArgs Layer 1 차단 검증)");
+    }
+
+    // ─── [Phase R36] R36/AC-R36-12-2 원문: "agent 가 본문을 만들 때 서블릿 · 파일 · 스트림 객체를 읽지 않는다. 겉 인자로 온
+    //     것도, DTO · 목록 · 맵 · 배열 안에 든 것도, 돌려주는 값도 같다" — 결함이 기동마다 갈리므로 파일 크기가 아니라
+    //     읽기 부름 수를 센다. 호스트 타입은 java -jar 앱처럼 agent 와 다른 로더에 둔다. ───
+
+    /** 호스트 객체가 놓이는 자리 — 값과 요청 객체를 받아 저장될 본문을 돌려준다. */
+    private static final Map<String, BiFunction<Object, Object, String>> SLOTS = new LinkedHashMap<>();
+
+    static {
+        SLOTS.put("arg", (v, request) -> args(v));
+        SLOTS.put("arg.dto", (v, request) -> args(new Dto("t", v)));
+        SLOTS.put("arg.list", (v, request) -> args(List.of(v)));
+        SLOTS.put("arg.map", (v, request) -> args(Map.of("file", v)));
+        SLOTS.put("arg.array", (v, request) -> args((Object) new Object[]{v}));
+        SLOTS.put("arg.dto+request", (v, request) -> args(new Dto("t", v), request));
+        SLOTS.put("return", (v, request) -> AdviceSupport.serializeReturn(v));
+        SLOTS.put("return.dto", (v, request) -> AdviceSupport.serializeReturn(new Dto("t", v)));
+        SLOTS.put("return.list", (v, request) -> AdviceSupport.serializeReturn(List.of(v)));
+    }
+
+    private static final String REQUEST = "jakarta.servlet.http.HttpServletRequest";
+
+    /** 부름 수를 세는 대역의 타입 — 앞의 넷은 겉 인자면 통째로 건너뛰고, 나머지는 자리표로 남는다. */
+    private static final List<String> COUNTED_TYPES = List.of(
+            REQUEST, "jakarta.servlet.http.HttpServletResponse", "jakarta.servlet.http.HttpSession",
+            "org.springframework.web.context.request.NativeWebRequest",
+            "org.springframework.core.io.WritableResource", "org.springframework.web.multipart.MultipartFile",
+            "jakarta.servlet.http.Part", "jakarta.activation.DataSource");
+
+    @Test
+    void keepsHostObjectsUnreadWhereverTheySit() throws Exception {
+        ClassLoader host = hostLoader();
+        Class<?> javaxRequest = new ByteBuddy().makeInterface().name("javax.servlet.ServletRequest")
+                .defineMethod("getSession", Object.class, Visibility.PUBLIC).withoutCode()
+                .make().load(host).getLoaded();
+        Class<?> filtered = host.loadClass(Filtered.class.getName());
+        Class<?> dataHandler = host.loadClass("jakarta.activation.DataHandler");
+
+        Map<String, Integer> reads = new TreeMap<>();
+        Map<String, String> bodies = new TreeMap<>();
+        for (Map.Entry<String, BiFunction<Object, Object, String>> slot : SLOTS.entrySet()) {
+            Map<String, Object> doubles = new LinkedHashMap<>();
+            AtomicInteger count = new AtomicInteger();
+            Object request = counting(host.loadClass(REQUEST), count);
+            for (String type : COUNTED_TYPES) {
+                doubles.put(type, counting(host.loadClass(type), count));
+            }
+            doubles.put("javax request", counting(javaxRequest, count));
+            doubles.put("anonymous request", filtered.getMethod("anonymous", Object.class).invoke(null, request));
+            doubles.put("private request", filtered.getMethod("hidden", Object.class).invoke(null, request));
+            doubles.put("stream", new CountingStream(count));
+            doubles.put("mail attachment", dataHandler.getConstructor(host.loadClass("jakarta.activation.DataSource"))
+                    .newInstance(doubles.get("jakarta.activation.DataSource")));
+            for (Map.Entry<String, Object> each : doubles.entrySet()) {
+                count.set(0);
+                String at = each.getKey() + " @ " + slot.getKey();
+                bodies.put(at, String.valueOf(slot.getValue().apply(each.getValue(), request)));
+                if (count.get() > 0) {
+                    reads.put(at, count.get());
+                }
+            }
+        }
+
+        assertEquals(Map.of(), reads, "호스트 객체를 읽은 부름 수 · 잰 자리 " + bodies.size());
+        bodies.forEach((at, body) -> {
+            boolean servletArgument = at.endsWith(" @ arg")
+                    && (at.contains("equest") || at.contains("HttpServletResponse") || at.contains("HttpSession"));
+            assertEquals(!servletArgument, body.contains("skipped"), at + " → " + body);
+            assertEquals(at.contains("dto"), body.contains("\"title\":\"t\""), at + " → " + body);
+        });
+    }
+
+    /** 다른 로더의 진짜 파일 객체가 DTO 안에 들어도 호스트 파일이 그대로다(0.12.0 은 기동에 따라 0바이트가 됐다). */
+    @Test
+    void preservesFileInsideDtoFromAnotherLoader(@TempDir Path tempDir) throws Exception {
+        Path file = Files.write(tempDir.resolve("report.bin"), new byte[1 << 20]);
+        Object resource = hostLoader().loadClass("org.springframework.core.io.FileSystemResource")
+                .getConstructor(Path.class).newInstance(file);
+        String skipped = "\"file\":\"[skipped:org.springframework.core.io.FileSystemResource]\"";
+        assertTrue(args(new Dto("t", resource)).contains(skipped));
+        assertTrue(AdviceSupport.serializeReturn(new Dto("t", resource)).contains(skipped));
+        assertEquals(1 << 20, Files.size(file));
+    }
+
+    /** R36/AC-R36-12-3 원문: "그 메서드의 `@RequestBody` 는 들어온 본문으로 남고, 서블릿 객체 자체는 남지 않는다" */
+    @Test
+    void keepsRequestBodyNextToServletArguments() throws Exception {
+        ClassLoader host = hostLoader();
+        AtomicInteger count = new AtomicInteger();
+        Object request = counting(host.loadClass(REQUEST), count);
+        Object response = counting(host.loadClass("jakarta.servlet.http.HttpServletResponse"), count);
+        assertEquals("{\"arg2\":{\"title\":\"t\",\"file\":7}}", args(request, response, new Dto("t", 7)));
+        assertNull(args(request, response), "서블릿 객체뿐이면 본문이 없다");
+        // 파일 쪽 판정이 이름 판정보다 앞 — 뒤로 가면 업로드 파일이 흔적 없이 버려진다.
+        assertEquals("{\"arg0\":\"[skipped:" + UploadOfHttpServletRequest.class.getName() + "]\"}",
+                args(new UploadOfHttpServletRequest()));
+    }
+
+    /** 반복자는 읽으면 소모된다 — 본문을 만든 뒤에도 호스트에게 처음 개수가 남는다. 목록 · 집합은 전처럼 본문에 남는다. */
+    @Test
+    void leavesIteratorsWholeForTheHost() {
+        Map<String, Integer> left = new LinkedHashMap<>();
+        for (String slot : List.of("arg", "arg.dto", "return", "return.dto")) {
+            Iterator<String> rows = new ArrayList<>(List.of("a", "b", "c")).iterator();
+            String body = SLOTS.get(slot).apply(rows, null);
+            int n = 0;
+            for (; rows.hasNext(); rows.next()) {
+                n++;
+            }
+            left.put(slot + (body.contains("[skipped:") ? " skipped" : " read"), n);
+        }
+        assertEquals(Map.of("arg skipped", 3, "arg.dto skipped", 3, "return skipped", 3, "return.dto skipped", 3), left);
+        assertEquals("{\"arg0\":[\"a\",\"b\"]}", args(List.of("a", "b")));
+        assertEquals("{\"arg0\":[\"c\"]}", args(Set.of("c")));
+    }
+
+    private record Dto(String title, Object file) {
+    }
+
+    /** 필터가 감싼 요청 두 꼴 — 호스트 로더에서 다시 실린다. 실행 클래스 이름에 서블릿 타입 이름이 없다. */
+    public static final class Filtered {
+        public static Object anonymous(Object request) {
+            return new HttpServletRequestWrapper((HttpServletRequest) request) {
+            };
+        }
+
+        public static Object hidden(Object request) {
+            return new Hidden((HttpServletRequest) request);
+        }
+
+        private static final class Hidden extends HttpServletRequestWrapper {
+            Hidden(HttpServletRequest request) {
+                super(request);
+            }
+        }
+    }
+
+    /** {@code FileInputStream} 처럼 부르면 자원을 여는 getter 를 가진 스트림. */
+    private static final class CountingStream extends InputStream {
+        private final AtomicInteger count;
+
+        CountingStream(AtomicInteger count) {
+            this.count = count;
+        }
+
+        public Object getChannel() {
+            return count.incrementAndGet();
+        }
+
+        @Override
+        public int read() {
+            return count.incrementAndGet() > 0 ? -1 : 0;
+        }
+    }
+
+    private static final class UploadOfHttpServletRequest extends ByteArrayInputStream {
+        UploadOfHttpServletRequest() {
+            super(new byte[0]);
+        }
+    }
+
+    private static String args(Object... values) {
+        return AdviceSupport.serializeArgs(values);
+    }
+
+    /** {@code type} 의 대역 — {@code Object} 의 메서드를 뺀 부름을 센다. */
+    private static Object counting(Class<?> type, AtomicInteger count) {
+        return Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, values) -> {
+            if (method.getDeclaringClass() == Object.class) {
+                return switch (method.getName()) {
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == values[0];
+                    default -> "double";
+                };
+            }
+            count.incrementAndGet();
+            Class<?> result = method.getReturnType();
+            return result.isPrimitive() && result != void.class ? Array.get(Array.newInstance(result, 1), 0) : null;
+        });
+    }
+
+    private static ClassLoader hostLoader() throws ClassNotFoundException {
+        List<URL> jars = new ArrayList<>();
+        for (String type : List.of("org.springframework.core.io.Resource", "org.springframework.web.multipart.MultipartFile",
+                REQUEST, "org.apache.commons.logging.LogFactory", "jakarta.activation.DataSource", Filtered.class.getName())) {
+            jars.add(Class.forName(type).getProtectionDomain().getCodeSource().getLocation());
+        }
+        return new URLClassLoader(jars.toArray(URL[]::new), ClassLoader.getPlatformClassLoader());
     }
 
     // ─── 헬퍼: Spring Resource / ResponseEntity 생성 (reflection 미사용, direct API) ───

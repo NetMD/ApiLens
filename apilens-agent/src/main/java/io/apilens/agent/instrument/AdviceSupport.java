@@ -633,7 +633,10 @@ public final class AdviceSupport {
         return false;
     }
 
-    /** Best-effort serialise of method arguments to a JSON object. Drops servlet-y args. */
+    /**
+     * Best-effort serialise of method arguments to a JSON object. Servlet objects are left out;
+     * files, uploads and streams become a {@code "[skipped:type]"} placeholder ({@link UnsafeTypes}).
+     */
     public static String serializeArgs(Object[] args) {
         if (args == null || args.length == 0) {
             if (InstrumentationInstaller.DEBUG) {
@@ -650,9 +653,16 @@ public final class AdviceSupport {
                     continue;
                 }
                 String cn = a.getClass().getName();
+                // [Phase R36] R36/AC-R36-12-2/AC-R36-12-3 — 차례가 계약이다. 파일 쪽 판정이 이름 판정보다 앞이어야 이름에
+                //   서블릿 타입 이름이 든 업로드 파일(Spring 의 StandardMultipartFile)이 흔적 없이 버려지지 않는다.
+                UnsafeTypes.Kind kind = UnsafeTypes.kindOf(a.getClass());
+                if (kind == UnsafeTypes.Kind.HOST_IO) {
+                    shape.put("arg" + i, "[skipped:" + cn + "]");
+                    continue;
+                }
                 // Skip servlet types — they are not serialisable and aren't user payload
-                if (cn.contains("HttpServletRequest") || cn.contains("HttpServletResponse")
-                        || cn.contains("HttpServletRequestWrapper")) {
+                if (kind == UnsafeTypes.Kind.SERVLET || cn.contains("HttpServletRequest")
+                        || cn.contains("HttpServletResponse") || cn.contains("HttpServletRequestWrapper")) {
                     continue;
                 }
                 // [Phase R11] AC-01-5 — Layer 1 인자 영역 위험 타입 사전 skip (D-P0-01 비협상).
