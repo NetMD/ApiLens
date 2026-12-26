@@ -33,6 +33,7 @@ export async function listTraces(
       until: params.until,
       status: params.status,
       q: params.q,
+      rootKind: params.rootKind,
       limit: params.limit,
       cursor: params.cursor,
     },
@@ -61,6 +62,7 @@ export async function listTracePoints(
       until: params.until,
       status: params.status,
       q: params.q,
+      rootKind: params.rootKind,
     },
   };
   if (signal) {

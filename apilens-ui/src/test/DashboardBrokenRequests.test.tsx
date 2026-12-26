@@ -20,6 +20,8 @@ type BrokenStep = { kind: 'ok'; rows: number } | { kind: 'fail' } | { kind: 'hol
 
 interface Api {
   brokenCalls: number;
+  /** 칸 조회마다 실린 종류 인자(없으면 null). */
+  brokenKinds: Array<string | null>;
   /** 대표 점 응답 — 다음 조회부터 이 값. */
   points: { totalCount: number; errorCount: number; points: TracePoint[] };
   services: Array<{ name: string }>;
@@ -52,6 +54,7 @@ function mockApi(): Api {
   let held: ((rows: number) => void) | null = null;
   const api: Api = {
     brokenCalls: 0,
+    brokenKinds: [],
     points: { totalCount: 0, errorCount: 0, points: [] },
     services: [{ name: 'svc' }],
     brokenQueue: [],
@@ -73,6 +76,7 @@ function mockApi(): Api {
     }
     if (path === '/v1/traces' && u.searchParams.get('status') === 'ERROR' && u.searchParams.get('limit') === '4') {
       api.brokenCalls += 1;
+      api.brokenKinds.push(u.searchParams.get('rootKind'));
       const step = api.brokenQueue.shift() ?? { kind: 'ok', rows: Math.min(api.points.errorCount, 4) };
       if (step.kind === 'fail') return Promise.resolve(jsonResponse({ error: 'boom' }, 500));
       if (step.kind === 'hold') {
@@ -161,6 +165,29 @@ describe('Dashboard — 끊긴 요청 칸 · 요약 세 칸', () => {
     });
     expect(screen.queryByTestId('broken-slot')).toBeNull();
     expect(api.brokenCalls).toBe(0);
+  });
+
+  // AC-R36-06-9 · RPB-R35-25 — 옛 주소(service=)로 들어왔는데 서비스가 0개면 칸 조회 0.
+  it('sendsNoBrokenRequestQueryForAnOldServiceLinkWhenNoServiceExists', async () => {
+    const api = mockApi();
+    api.points = { totalCount: 5, errorCount: 3, points: [] };
+    api.services = [];
+    renderDashboard('service=gone&live=true');
+    await screen.findByText('No services yet');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(api.brokenCalls).toBe(0);
+  });
+
+  // AC-R36-06-4 — 「들어온 요청만」을 켜면 칸 조회에도 종류 인자가 실린다.
+  it('sendsTheInboundFilterOnTheBrokenRequestQuery', async () => {
+    const api = mockApi();
+    api.points = { totalCount: 5, errorCount: 2, points: [] };
+    renderDashboard('service=svc');
+    await waitFor(() => expect(api.brokenKinds).toEqual([null]));
+    fireEvent.click(screen.getByRole('switch', { name: '들어온 요청만' }));
+    await waitFor(() => expect(api.brokenKinds).toEqual([null, 'SERVER']));
   });
 
   // QR-R34-3-1 · AC-R34-02-12 — 제목 N 과 행 수가 한 박자 어긋나도 오류 표시 없이 둘 다 그대로 · 다음 응답 뒤 맞음.

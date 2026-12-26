@@ -4,7 +4,7 @@
 //   오류를 골라 보냄) · 목록은 trace 목록(`GET /v1/traces` · 최근 100건 중 앞 10건을 그림). 두 키 모두 ['traces', …]
 //   접두 아래라 정리·삭제 뒤 무효화가 함께 걸린다(DD-28-12). service==null 이면 두 조회 모두 disable (BL-05).
 //
-// [R12] D-03 비협상 — 필터는 status + operation 검색(q)만. duration 필터 추가 금지.
+// [R12] D-03 비협상 — 걸린 시간(duration) 필터 추가 금지. 필터 셋 = 상태 · 검색어(이름 또는 주소) · [R36] 들어온 요청만.
 // 필터는 두 조회의 쿼리 파라미터로 적용 → 산점도와 TraceList 가 동시 필터됨 (의도된
 // 동작 — "에러만 보기" 시 산점도도 에러만, UX §3.5).
 //   [R28/AC-28-03-1] 검색어 q 가 이제 실제로 서버에 실린다(그전엔 주소 함수가 빠뜨려 걸리지 않았다).
@@ -41,11 +41,13 @@ import {
   announcementFor,
   buildBucketCounts,
   chartSlotState,
+  filterOfViewKey,
   isApiStatus,
   legendNoticeFor,
   yUpperBound,
 } from '../lib/chartSample';
 import type { ChartSlotStateId } from '../lib/chartSample';
+import { useDisplayMode } from '../lib/displayMode';
 import {
   BROKEN_ROWS_MAX,
   brokenBodyKind,
@@ -61,7 +63,7 @@ const TRACES_LIMIT = 100;
 
 /**
  * [R27/FR-27-04] 화면 안 전용 꼬리표 — 응답에 그 요청이 실제로 쓴 조회 창과 조건을 붙인다(서버 응답 형식 불변).
- * [R28/UXD-34] `requestKey` = 그 요청의 조건(서비스 · 범위 · Live · 상태 · 검색어) — 그린 점이 「지금 조건」의
+ * [R28/UXD-34] `requestKey` = 그 요청의 조건(서비스 · 범위 · Live · 상태 · 검색어 · 들어온 요청만) — 그린 점이 「지금 조건」의
  *   응답인지 가른다(Live OFF 한 칸 넘김 · Live ON 폴링의 이전 응답은 같은 조건이다).
  */
 interface RequestTag {
@@ -107,8 +109,9 @@ const LatencyScatter = lazy(() =>
 );
 
 export function Dashboard(): ReactNode {
-  const { service, range, live, status, q, setService, setRange, setLive, setStatus, setQ } =
+  const { service, range, live, status, q, inboundOnly, setService, setRange, setLive, setStatus, setQ, setInboundOnly } =
     useDashboardState();
+  const [displayMode, setDisplayMode] = useDisplayMode();
   const queryClient = useQueryClient();
 
   // 시간 윈도우 처리:
@@ -140,7 +143,9 @@ export function Dashboard(): ReactNode {
     list: Received<DashboardListData>;
     broken: Received<DashboardListData> | null;
   } | null>(null);
-  const viewKey = JSON.stringify([service, range, live, status, q]);
+  // ★칸 차례는 lib/chartSample 의 `filterOfViewKey` 와 같아야 한다(함께 바꾼다). [R36/AC-R36-03-8] 표시 방식은 조회 조건이
+  //   아니라 여기 넣지 않는다 — 바꿔도 조회 · 일시 정지 · 펼침이 그대로다.
+  const viewKey = JSON.stringify([service, range, live, status, q, inboundOnly]);
   // [R28/L-15 · DD-28-32] 지금 조건(viewKey)의 마지막 성공 대표 점 응답(자리표시 아님) — Live OFF 한 칸 넘김 ·
   //   일시 정지 해제는 viewKey 는 그대로인데 조회 키(pinned)를 바꾼다. 새 키 첫 호출이 바쁨(503)이면 그 질의에는
   //   data 가 없고 자리표시 데이터는 pending 에서만 쓰여 옛 점이 사라진다 → 이 값으로 「옛 창에 머묾」(ST-07 OFF).
@@ -178,7 +183,7 @@ export function Dashboard(): ReactNode {
   // [R12] AC-C1-2/AC-C2-3 — queryKey 에 status/q 포함 (캐시 분리) + 두 조회 모두에 전달.
   // placeholderData: keepPreviousData 채택 (UX §5.3 — 세그먼트 전환 시 스켈레톤 깜빡임 방지).
   // [R28/RC-7] 키 = ['traces','points',…] · ['traces','list',…](옛 limit 항 지움 — 목록 한도는 100 하나).
-  const keyParams = { service, range, live, status, q, pinned: live ? null : pinnedUntil };
+  const keyParams = { service, range, live, status, q, inboundOnly, pinned: live ? null : pinnedUntil };
   const pointsKey = ['traces', 'points', keyParams] as const;
   const listKey = ['traces', 'list', keyParams] as const;
   // [R34 · DD-R34-9 · LF-R34-1] 칸 조회 키 — ['traces', …] 접두라 정리 뒤 무효화가 함께 걸린다.
@@ -217,7 +222,14 @@ export function Dashboard(): ReactNode {
     requestRange: range,
     requestKey: viewKey,
   });
-  const filterParams = { ...(status !== null ? { status } : {}), ...(q.trim() !== '' ? { q } : {}) };
+  // [Phase R36] AC-R36-06-3/AC-R36-06-4 — 「들어온 요청만」은 세 조회(대표 점 · 목록 · 끊긴 요청 칸)에 모두 실린다. 꺼짐 = 인자 없음.
+  //   사용자 명시 결정(UD-R36-1 · 처음 값 꺼짐 UQ-R36-3 · 비협상). CLAUDE.md 「UI 디자인 철학」 「흐름과 끊긴 지점」 그대로.
+  const inboundParams = inboundOnly ? { rootKind: 'SERVER' as const } : {};
+  const filterParams = {
+    ...(status !== null ? { status } : {}),
+    ...(q.trim() !== '' ? { q } : {}),
+    ...inboundParams,
+  };
 
   // [Phase Y · R28] AC-28-02-1/AC-28-01-1 — 차트 입력 = 서버가 칸마다 고른 대표 점(오류 아닌 것 중 가장 느린 1 + 오류 전부).
   //   사용자 명시 결정(UD-2 · 2026-10-02 「권장안대로」 — 「상한만 올린다」·「화면에서 표본한다」 기각). CLAUDE.md
@@ -279,15 +291,21 @@ export function Dashboard(): ReactNode {
   //   최대 = 대표 점 주기 + 두 응답 시간). 오류 0 인 평소 = 조회 0 · OK 필터 · 차트 일시 정지 · 401 · 서비스 없음 = 0.
   //   자리표시 데이터를 쓴다(DD-R34-9 뒤집음) — 옛 조건의 행은 꼬리표(requestKey !== viewKey → 뼈대)가 거른다.
   const gateCount = lastPointsOk?.data.errorCount ?? 0;
+  //   [R36/AC-R36-06-9 · RPB-R35-25] 서비스 0개를 **받았으면** 옛 `service=` 주소여도 안 보낸다(칸이 안 그려진다). 아직 못 받았으면 보낸다.
   const brokenQueryEnabled =
-    service !== null && !blocked && !chartPaused && status !== 'OK' && gateCount > 0;
+    service !== null &&
+    !blocked &&
+    !chartPaused &&
+    status !== 'OK' &&
+    gateCount > 0 &&
+    servicesQuery.data?.services.length !== 0;
   const brokenQuery = useQuery({
     queryKey: brokenKey,
     queryFn: async ({ signal }): Promise<DashboardListData> => {
       if (service === null) throw new Error('service is required');
       const w = sendWindow();
       const res = await listTraces(
-        { service, since: w.since, until: w.until, status: 'ERROR', ...(q.trim() !== '' ? { q } : {}), limit: BROKEN_ROWS_MAX },
+        { service, since: w.since, until: w.until, status: 'ERROR', ...(q.trim() !== '' ? { q } : {}), ...inboundParams, limit: BROKEN_ROWS_MAX },
         signal,
       );
       return { ...res, ...requestTag(w) };
@@ -553,14 +571,28 @@ export function Dashboard(): ReactNode {
   };
 
   // [R12] UX §3.5 — 필터 활성 여부 (0건 이중 분기 + T-30 노출 판단).
-  const filterActive = status !== null || q.trim() !== '';
+  //   [R36 · 정정 DV-FE-1] 지금 누른 조건이 아니라 **그린 응답의 조건**으로 고른다 — 거름을 막 끈 순간 옛 0건 상자에
+  //   「이 범위에 trace 가 없다」(사실이 아님)가 뜨지 않게.
+  const drawnFilter = filterOfViewKey(drawn?.requestKey ?? viewKey);
+  const filterActive = drawnFilter.status !== null || drawnFilter.q.trim() !== '' || drawnFilter.inboundOnly;
+  // 도움 줄 둘은 그린 응답이 지금 조건의 것일 때만 — 이미 끈 거름을 「켜져 있어요」라고 말하지 않게.
+  const helpShown = drawn?.requestKey === viewKey;
 
   // [R12] 필터 바 — service !== null 일 때 항상 (로딩/에러/0건 분기에서도 유지 — 필터 해제 경로 보장).
   // no-services / 서비스 미선택 분기에서는 비노출 (필터 대상 자체 부재, UX §3.5).
   // [R28/UXD-19] 고정 틀의 셋째 자리 한 곳에서만 그린다 — 부모와 형제 순번이 모든 상태에서 같아 검색란이 다시
   //   만들어지지 않는다(초점 · 디바운스 전 글자 보존 · AC-28-03-4).
   const filterBar = (
-    <TraceFilterBar status={status} q={q} onStatusChange={setStatus} onQChange={setQ} />
+    <TraceFilterBar
+      status={status}
+      q={q}
+      inboundOnly={inboundOnly}
+      displayMode={displayMode}
+      onStatusChange={setStatus}
+      onQChange={setQ}
+      onInboundOnlyChange={setInboundOnly}
+      onDisplayModeChange={setDisplayMode}
+    />
   );
 
   // [R12] 0건 이중 분기 (T-30 vs 기존 EmptyState, UX §3.5): 필터 활성 + 0건 → T-30 / 비활성 + 0건 → 기존 no-traces.
@@ -574,6 +606,17 @@ export function Dashboard(): ReactNode {
       <p className="max-w-md text-sm text-stone-500">
         조건에 맞는 trace 가 없어요. 필터를 확인해 주세요.
       </p>
+      {/* [R36/AC-R36-04-4 · 06-5 · UXD-R36-6] 도움 줄 — 방금 넣은 검색어 쪽이 먼저, 켜 둔 거름이 그 아래. */}
+      {helpShown && drawnFilter.q.includes('/') && (
+        <p className="max-w-md text-xs text-stone-500">
+          주소는 /api/orders/{'{id}'} 처럼 값 자리를 뺀 꼴로 찾아요. 값이 든 주소(/api/orders/42)로는 찾지 못해요.
+        </p>
+      )}
+      {helpShown && drawnFilter.inboundOnly && (
+        <p className="max-w-md text-xs text-stone-500">
+          「들어온 요청만」이 켜져 있어요. 끄면 예약 작업 · DB 작업과 판올림 전 기록도 함께 보여요.
+        </p>
+      )}
     </div>
   ) : (
     <EmptyState kind="no-traces" />

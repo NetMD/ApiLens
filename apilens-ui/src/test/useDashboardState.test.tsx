@@ -124,7 +124,7 @@ describe('useDashboardState — [R10] D-H10-02 자동 분기', () => {
 //   parsesValidStatusFromUrl / normalizesInvalidStatusToAll / removesStatusKeyWhenSetToAll /
 //   setsStatusKeyOnUrl / removesQKeyWhenBlank / preservesExistingKeysWhenSettingFilters
 // 회귀 가드 (반대 방향 lock-in 차단): dropsServiceKeyOnFilterChange / overridesRangeOnFilter 0건
-describe('useDashboardState — [R12] status/q 필터 (D-03 비협상: status + q 만, duration 필터 금지)', () => {
+describe('useDashboardState — 필터 셋: 상태 · 검색어 · 들어온 요청만 (D-03 비협상: duration 필터 금지)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mockServicesResponse([]);
@@ -181,6 +181,18 @@ describe('useDashboardState — [R12] status/q 필터 (D-03 비협상: status + 
     act(() => result.current.dash.setQ('   '));
     expect(result.current.dash.q).toBe('');
     expect(result.current.search).not.toContain('q=');
+  });
+
+  // AC-R36-06-1 · 06-6 — 처음 값 꺼짐 · 켜면 주소 줄에 남고 끄면 키가 빠진다 · 틀린 값은 꺼짐.
+  it('keepsTheInboundFilterInTheUrl — 켬 → inbound=true · 끔 → 키 제거', () => {
+    const { wrapper } = makeWrapper('/?service=my-api&inbound=TRUE');
+    const { result } = renderHook(() => useProbe(), { wrapper });
+    expect(result.current.dash.inboundOnly).toBe(false);
+    act(() => result.current.dash.setInboundOnly(true));
+    expect(result.current.dash.inboundOnly).toBe(true);
+    expect(result.current.search).toBe('?service=my-api&inbound=true');
+    act(() => result.current.dash.setInboundOnly(false));
+    expect(result.current.search).toBe('?service=my-api');
   });
 
   it('preservesExistingKeysWhenSettingFilters — status/q 설정이 service/range/live 를 보존 (V-10 가드)', () => {

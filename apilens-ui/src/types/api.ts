@@ -85,6 +85,8 @@ export interface TracePointsParams {
   status?: TraceStatus;
   /** 앞뒤 공백을 뺀 값이 비면 싣지 않는다. LIKE escape 는 BE 단일 책임(E-07). */
   q?: string;
+  /** [R36] 목록 조회(`ListTracesParams`)의 같은 인자. */
+  rootKind?: 'SERVER';
 }
 
 /**
@@ -198,10 +200,12 @@ export interface ListTracesParams {
   limit?: number;
   cursor?: string;
   /**
-   * Phase R12 (FR-C2, AC-C2-3): operation 검색어 — root_operation 풀 FQCN 부분 일치.
+   * Phase R12 (FR-C2, AC-C2-3): 검색어 — 이름(풀 FQCN) 또는 [R36] 주소(메서드 + 빈칸 + 경로 틀)의 부분 일치.
    * LIKE escape 는 BE 단일 책임 (E-07) — FE 에서 이스케이프 금지 (이중 처리 방지).
    */
   q?: string;
+  /** [R36] 들어온 요청(뿌리 = SERVER)만. 없으면 전체 · 서버가 받는 값은 `SERVER` 하나다(그 밖은 400). */
+  rootKind?: 'SERVER';
 }
 
 // ────────────────────────────────────────────────────────────────────────────

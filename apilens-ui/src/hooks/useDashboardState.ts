@@ -27,7 +27,9 @@ function parseRange(raw: string | null): RangePreset {
   return '10m';
 }
 
-// [R12] D-03 비협상 — 필터는 status + operation 검색(q)만. duration 필터 추가 금지.
+// [R12] D-03 비협상 — 걸린 시간(duration) 필터 추가 금지. 필터는 셋이다: 상태(status) · 검색어(q) ·
+//   [Phase R36] AC-R36-06-1/AC-R36-06-6 — 들어온 요청만(inbound). 사용자 명시 결정(UD-R36-1 · UQ-R36-3 「꺼짐」 = 처음 값 · 비협상).
+//   CLAUDE.md 「UI 디자인 철학」 — 「흐름과 끊긴 지점」 우선 그대로. inbound 도 ROUTE_LOCAL_PARAMS 에 넣지 않는다(상세에 갔다 와도 남음).
 // status/q 는 search-persist (ROUTE_LOCAL_PARAMS 등재 금지 — 미등재가 곧 전 route 보존, BL-10/G-19).
 // AC-C1-1 verbatim: "useDashboardState 에 ?status= 키 (값 OK/ERROR, 전체 = 키 부재 — §9).
 // 기존 updateParams(replace:true) 패턴 편승 (G-18) — searchParams 직접 조작 금지, routeSearch 불변식 경유".
@@ -47,13 +49,16 @@ export interface DashboardState {
   range: RangePreset;
   /** [R12] status 필터. URL의 ?status= (OK|ERROR). 전체 = 키 부재 = null (AC-C1-1). */
   status: StatusFilter | null;
-  /** [R12] operation 검색어. URL의 ?q=. 빈 문자열 = 키 부재 (AC-C2-3). */
+  /** [R12] 이름 · 주소 검색어. URL의 ?q=. 빈 문자열 = 키 부재 (AC-C2-3). */
   q: string;
+  /** [R36] 들어온 요청만. URL의 ?inbound=true. 그 밖의 값과 키 부재는 꺼짐(parseStatus 와 같은 규칙 · 키는 지우지 않는다). */
+  inboundOnly: boolean;
   setService: (next: string | null) => void;
   setLive: (next: boolean) => void;
   setRange: (next: RangePreset) => void;
   setStatus: (next: StatusFilter | null) => void;
   setQ: (next: string) => void;
+  setInboundOnly: (next: boolean) => void;
 }
 
 export function useDashboardState(): DashboardState {
@@ -65,6 +70,7 @@ export function useDashboardState(): DashboardState {
   // [R12] AC-C1-1/AC-C2-3 — 무효 status 값은 전체로 정규화 (E-12), q 부재 = ''.
   const status = parseStatus(searchParams.get('status'));
   const q = searchParams.get('q') ?? '';
+  const inboundOnly = searchParams.get('inbound') === 'true';
 
   const updateParams = useCallback(
     (mutate: (params: URLSearchParams) => void) => {
@@ -148,6 +154,20 @@ export function useDashboardState(): DashboardState {
     [updateParams],
   );
 
+  // [R36] AC-R36-06-6 — 꺼짐 = 키 제거(live 와 같은 꼴).
+  const setInboundOnly = useCallback(
+    (next: boolean) => {
+      updateParams((p) => {
+        if (next) {
+          p.set('inbound', 'true');
+        } else {
+          p.delete('inbound');
+        }
+      });
+    },
+    [updateParams],
+  );
+
   // [R10] AC-02-2 (D-H10-02 경로 B 비협상) — services 자동 등록 1건만 default selection.
   // SH-13 정합 — queryKey 정적 (시간 변수 박지 말 것). ['services'] dedupe 로 Dashboard servicesQuery 와 공유.
   const servicesQuery = useQuery({
@@ -172,5 +192,8 @@ export function useDashboardState(): DashboardState {
     }
   }, [service, servicesQuery.data, setService]);
 
-  return { service, live, range, status, q, setService, setLive, setRange, setStatus, setQ };
+  return {
+    service, live, range, status, q, inboundOnly,
+    setService, setLive, setRange, setStatus, setQ, setInboundOnly,
+  };
 }

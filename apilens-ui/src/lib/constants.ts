@@ -10,7 +10,7 @@ export const RETENTION_MIN = 1;
 /** Phase R12 (FR-B1, AC-B1-3): retention.days 상한 — 서버 RETENTION_DAYS_MAX 와 동일값 (architect 확정 3650). */
 export const RETENTION_MAX = 3650;
 
-/** Phase R12 (FR-C2, AC-C2-3): operation 검색 input → URL 디바운스 (설계 §2-B3 확정 300ms). */
+/** Phase R12 (FR-C2, AC-C2-3): 이름 · 주소 검색 input → URL 디바운스 (설계 §2-B3 확정 300ms). */
 export const SEARCH_DEBOUNCE_MS = 300;
 
 /** Phase R12 (FR-B3, AC-B3-4): 룰 토글 → 프리뷰 재요청 디바운스 (설계 §2-B3 확정 200ms — 시연 즉답성, 300ms 초과 금지). */

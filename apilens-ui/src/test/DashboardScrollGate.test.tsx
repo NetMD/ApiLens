@@ -97,6 +97,7 @@ interface Call {
   limit: number;
   q: string | null;
   status: string | null;
+  rootKind: string | null;
   sentAt: number;
 }
 
@@ -175,6 +176,7 @@ function mockApi(opts: { paused?: boolean; points?: Reply[]; list?: Reply[]; bro
       limit: Number(u.searchParams.get('limit')),
       q: u.searchParams.get('q'),
       status: u.searchParams.get('status'),
+      rootKind: u.searchParams.get('rootKind'),
       sentAt: Date.now(),
     });
     if (u.pathname === '/v1/maintenance/status') {
@@ -241,6 +243,7 @@ const listSlot = (): HTMLElement => screen.getByTestId('list-slot');
 const legendNotice = (): HTMLElement => screen.getByTestId('legend-notice');
 const legendDots = (): HTMLElement => screen.getByTestId('legend-dots');
 const announcement = (): HTMLElement => screen.getByTestId('legend-announcement');
+const inboundSwitch = (): HTMLElement => screen.getByRole('switch', { name: '들어온 요청만' });
 const pauseButton = (): HTMLElement => screen.getByRole('button', { name: '차트 일시 정지' });
 
 /** 문구 정본(UC-R28-01 · 03 · 06 · 07) — 숫자는 천 단위 쉼표. */
@@ -607,7 +610,7 @@ describe('Dashboard — 흐르는 차트 배선', () => {
     mockApi({ points: [pointsOk([pt('p', SEC, 12)], {}, 800)], list: [listOk([trace('l', SEC, 5)], 800)] });
     renderDashboard('service=svc&live=true&range=1m');
     const slotBefore = await screen.findByTestId('chart-slot');
-    const searchBefore = screen.getByLabelText('operation 검색');
+    const searchBefore = screen.getByLabelText('이름 또는 주소로 검색');
     const order = (): string[] => {
       const body = slotBefore.parentElement!.parentElement!;
       return [...body.children].map((c) =>
@@ -621,7 +624,7 @@ describe('Dashboard — 흐르는 차트 배선', () => {
 
     await screen.findByTestId('mock-chart');
     expect(screen.getByTestId('chart-slot')).toBe(slotBefore);
-    expect(screen.getByLabelText('operation 검색')).toBe(searchBefore);
+    expect(screen.getByLabelText('이름 또는 주소로 검색')).toBe(searchBefore);
     expect(order()).toEqual(['chart+legend', 'filter', 'list-slot']);
     expect(slotBefore).toHaveClass('h-80');
   });
@@ -639,7 +642,7 @@ describe('Dashboard — 흐르는 차트 배선', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
     });
-    const input = screen.getByLabelText<HTMLInputElement>('operation 검색');
+    const input = screen.getByLabelText<HTMLInputElement>('이름 또는 주소로 검색');
     input.focus();
     fireEvent.change(input, { target: { value: 'ab' } });
     await act(async () => {
@@ -657,7 +660,7 @@ describe('Dashboard — 흐르는 차트 배선', () => {
     } else {
       expect(within(chartSlot()).getByTestId('mock-chart')).toBeInTheDocument();
     }
-    expect(screen.getByLabelText('operation 검색')).toBe(input);
+    expect(screen.getByLabelText('이름 또는 주소로 검색')).toBe(input);
     expect(document.activeElement).toBe(input);
     expect(input.value).toBe('abc');
   });
@@ -667,7 +670,7 @@ describe('Dashboard — 흐르는 차트 배선', () => {
     const log = mockApi({});
     renderDashboard('service=svc&range=1m');
     await waitFor(() => expect(log.pointsCalls.length).toBe(1));
-    fireEvent.change(screen.getByLabelText('operation 검색'), { target: { value: 'orders' } });
+    fireEvent.change(screen.getByLabelText('이름 또는 주소로 검색'), { target: { value: 'orders' } });
     await waitFor(() => {
       expect(log.pointsCalls.at(-1)!.q).toBe('orders');
       expect(log.listCalls.at(-1)!.q).toBe('orders');
@@ -693,6 +696,57 @@ describe('Dashboard — 흐르는 차트 배선', () => {
       await within(chartSlot()).findByText('조건에 맞는 trace 가 없어요. 필터를 확인해 주세요.'),
     ).toBeInTheDocument();
     expect(log.pointsCalls[0]!.q).toBe('nomatch'); // 전제: 검색어가 실제로 실렸다
+  });
+
+  // AC-R36-04-4 · 06-5 — 0건 도움 줄은 검색어의 `/` 와 켜진 거름으로 각각 붙고, 차례는 글 → 검색어 쪽 → 거름 쪽.
+  it.each([
+    ['q=x%2F42&inbound=true', ['조건에 맞는', '주소는 /api/orders/{id} 처럼', '「들어온 요청만」이 켜져']],
+    ['q=x42&inbound=true', ['조건에 맞는', '「들어온 요청만」이 켜져']],
+    ['q=%2Fx', ['조건에 맞는', '주소는 /api/orders/{id} 처럼']],
+    ['status=ERROR&inbound=1', ['조건에 맞는']], // 틀린 거름 값 = 꺼짐
+  ])('showsTheZeroResultHelpLinesInOrder — %s', async (search, heads) => {
+    mockApi({ points: [pointsOk([])] });
+    renderDashboard(`service=svc&range=1m&${search}`);
+    await within(chartSlot()).findByText(/조건에 맞는/);
+    const lines = [...chartSlot().querySelectorAll('p')].map((e) => e.textContent ?? '');
+    expect(lines).toHaveLength(heads.length);
+    heads.forEach((h, i) => expect(lines[i]).toContain(h));
+  });
+
+  // AC-R36-06-5 — 거름을 끈 직후(새 응답 전)에도 옛 0건 상자의 글은 그 응답의 조건으로 읽는다. 도움 줄은 사라진다(이미 껐다).
+  it('keepsTheFilterEmptyWordingUntilTheNewResponseArrives — 거름 켬 → 끔 · 응답 늦춤', async () => {
+    const log = mockApi({ points: [pointsOk([]), pointsOk([pt('batch', SEC, 12)], {}, 1_000)] });
+    renderDashboard('service=svc&range=1m&inbound=true');
+    await within(chartSlot()).findByText(/「들어온 요청만」이 켜져/);
+    fireEvent.click(inboundSwitch());
+    await waitFor(() => expect(log.pointsCalls.length).toBe(2));
+    expect(within(chartSlot()).getByText(/조건에 맞는 trace 가 없어요/)).toBeInTheDocument();
+    expect(within(chartSlot()).queryByText(/켜져 있어요/)).toBeNull();
+    await tick(1_100);
+    expect(await within(chartSlot()).findByTestId('mock-chart')).toBeInTheDocument();
+  });
+
+  // AC-R36-06-8 — 켠 응답이 늦게 와도 화면은 마지막에 둔 값(꺼짐)의 응답만 그린다 · 거름을 바꾸면 일시 정지가 풀린다.
+  it('drawsOnlyTheLastFilterChoiceWhenTheOlderResponseArrivesLate', async () => {
+    const log = mockApi({
+      points: [pointsOk([pt('all', SEC, 12)]), pointsOk([pt('inbound', SEC, 9)], { totalCount: 77 }, 1_000)],
+      list: [listOk([trace('all', SEC, 12)]), listOk([trace('inbound', SEC, 9)], 1_000)],
+    });
+    renderDashboard('service=svc&range=1m');
+    await screen.findByText('GET /all');
+    await screen.findByTestId('mock-chart');
+    expect([log.pointsCalls[0]!.rootKind, log.listCalls[0]!.rootKind]).toEqual([null, null]);
+    fireEvent.click(pauseButton());
+    expect(pauseButton()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(inboundSwitch());
+    expect(pauseButton()).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect([log.pointsCalls.at(-1)!.rootKind, log.listCalls.at(-1)!.rootKind]).toEqual(['SERVER', 'SERVER']));
+    fireEvent.click(inboundSwitch());
+    await tick(1_500); // 켠 응답이 이제 도착
+    expect(inboundSwitch()).toHaveAttribute('aria-checked', 'false');
+    expect(ids(lastChart().points)).toEqual(['all']);
+    expect(within(listSlot()).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringContaining('GET /all')]);
+    expect(screen.queryByText('77')).toBeNull();
   });
 
   // [R28/U20 · AC-28-04-5 · R-5ⓐ] 1분 → 10분 전환 · 대표 점 첫 응답을 늦춘 렌더에서만 왼쪽 부등식이 깨진다(예외 구간 그대로).

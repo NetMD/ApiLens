@@ -72,7 +72,7 @@ export interface ChartSlotInput {
   pointsError: unknown;
   /** 그리는 대표 점 응답(얼린 · 자리표시 · 같은 조건 직전 성공 응답 포함 · 없으면 undefined). */
   drawn: ChartSlotDrawn | undefined;
-  /** 지금 조건(서비스 · 범위 · Live · 상태 · 검색어). */
+  /** 지금 조건(서비스 · 범위 · Live · 상태 · 검색어 · 들어온 요청만). */
   viewKey: string;
 }
 
@@ -119,6 +119,22 @@ export function chartSlotState(i: ChartSlotInput): ChartSlotDecision {
   if (notice === 'reduced') return { state: 'ST-03', notice };
   if (notice === 'normal') return { state: 'ST-02', notice };
   return { state: 'ST-04', notice: 'unknown' };
+}
+
+/**
+ * [R36] 조건 꼬리표(`requestKey`)에서 거름 셋을 되읽는다 — 0건 글을 「지금 누른 조건」이 아니라 **그린 응답의 조건**으로 고르려고.
+ * ★칸 차례는 `pages/Dashboard.tsx` 의 `viewKey` 와 같아야 한다 — 한쪽을 바꾸면 다른 쪽도 함께 바꾼다.
+ */
+export function filterOfViewKey(key: string): { status: 'OK' | 'ERROR' | null; q: string; inboundOnly: boolean } {
+  const [, , , status, q, inboundOnly] = JSON.parse(key) as [
+    string | null,
+    string,
+    boolean,
+    'OK' | 'ERROR' | null,
+    string,
+    boolean,
+  ];
+  return { status, q, inboundOnly };
 }
 
 // ── [R28/UXD-23 · DD-28-34] 말풍선 셋째 줄 — 칸 표(응답 때 한 번 만든다) ─────────────────────────────
